@@ -6,11 +6,13 @@ import { TopicModal } from './TopicModal'
 import { MeetingInfo } from './MeetingInfo'
 import { TopicForm, type TopicFormData } from './TopicForm'
 import { TopicCard } from './TopicCard'
+import { DiscussionTopics } from './DiscussionTopics'
 import { type SelectedTheme } from './ThemeTagInput'
 import { LoadingSpinner } from '../../components/LoadingSpinner'
 import { createTopic, updateTopicStatus, updateTopicContent, deleteTopic } from '../../api/topics'
 import { getThemesByChapterId, linkThemeToTopic, unlinkThemeFromTopic } from '../../api/themes'
 import { updateMeeting, getMeetingById } from '../../api/meetings'
+import { getChapterAndSetKey } from '../../api/chapters'
 import { MeetingStatus, type Meeting, type Topic, type Theme } from '../../api/types'
 import { getMyProfile } from '../../api/users'
 import { useAuthStore } from '../../store/authStore'
@@ -29,6 +31,8 @@ export function MeetingPage() {
 
 	const [addingTopic, setAddingTopic] = useState(false)
 	const [addError, setAddError] = useState<string | null>(null)
+	const [addingDiscussion, setAddingDiscussion] = useState(false)
+	const [discussionError, setDiscussionError] = useState<string | null>(null)
 
 	const [chapterThemes, setChapterThemes] = useState<Theme[]>([])
 
@@ -43,8 +47,9 @@ export function MeetingPage() {
 
 	const [savingStatus, setSavingStatus] = useState(false)
 
-	const [discussionNotesValue, setDiscussionNotesValue] = useState('')
-	const [savingNotes, setSavingNotes] = useState(false)
+	const [userId, setUserId] = useState<string | null>(null)
+	// userId -> display name for the meeting's chapter members; null until loaded.
+	const [memberNames, setMemberNames] = useState<Record<string, string> | null>(null)
 
 	const toDatetimeLocal = (iso: string) => {
 		const d = new Date(iso)
@@ -106,6 +111,7 @@ export function MeetingPage() {
 		getMyProfile()
 			.then(p => {
 				setName(p.name ?? '')
+				setUserId(p.id)
 			})
 			.catch(() => setError('Failed to load profile'))
 
@@ -113,7 +119,6 @@ export function MeetingPage() {
 		getMeetingById(id)
 			.then((meeting) => {
 				setMeeting(meeting)
-				setDiscussionNotesValue(meeting.discussionNotes || '')
 			})
 			.catch(() => setError('Failed to load meeting'))
 			.finally(() => setLoading(false))
@@ -123,6 +128,11 @@ export function MeetingPage() {
 		if (!meeting?.chapterId) return
 		getThemesByChapterId(meeting.chapterId)
 			.then(setChapterThemes)
+			.catch(() => {})
+		getChapterAndSetKey(meeting.chapterId)
+			.then(chapter => setMemberNames(Object.fromEntries(
+				(chapter.chapterMembers ?? []).map(m => [m.userId, m.name || 'Unnamed member'])
+			)))
 			.catch(() => {})
 	}, [meeting?.chapterId])
 
@@ -160,12 +170,15 @@ export function MeetingPage() {
 		return { finalThemeIds, newlyCreatedThemes }
 	}
 
-	const handleAddTopic = async (data: TopicFormData) => {
+	const handleAddTopic = async (data: TopicFormData, type: 'WHEEL' | 'DISCUSSION' = 'WHEEL') => {
 		if (!id || !meeting) return
-		setAddingTopic(true)
-		setAddError(null)
+		const isDiscussion = type === 'DISCUSSION'
+		const setBusy = isDiscussion ? setAddingDiscussion : setAddingTopic
+		const setFormError = isDiscussion ? setDiscussionError : setAddError
+		setBusy(true)
+		setFormError(null)
 		try {
-			const topic = await createTopic(meeting.chapterId, id, data.title, data.description || undefined, data.url)
+			const topic = await createTopic(meeting.chapterId, id, data.title, data.description || undefined, data.url, type)
 			const { finalThemeIds, newlyCreatedThemes } = await syncTopicThemes(topic.id, meeting.chapterId, [], data.themes)
 			const topicWithThemes = { ...topic, themeIds: finalThemeIds }
 
@@ -179,9 +192,9 @@ export function MeetingPage() {
 			}
 		} catch (e) {
 			console.error('Error adding topic:', e)
-			setAddError('Failed to add topic')
+			setFormError('Failed to add topic')
 		} finally {
-			setAddingTopic(false)
+			setBusy(false)
 		}
 	}
 
@@ -189,8 +202,8 @@ export function MeetingPage() {
 		setEditingTopicId(topic.id)
 	}
 
-	const handleSaveTopic = async (topicId: string, data: TopicFormData) => {
-		if (!meeting) return
+	const handleSaveTopic = async (topicId: string, data: TopicFormData): Promise<boolean> => {
+		if (!meeting) return false
 		setSavingTopic(true)
 		try {
 			const existingTopic = meeting.topics?.find(t => t.id === topicId)
@@ -207,9 +220,11 @@ export function MeetingPage() {
 			if (newlyCreatedThemes.length > 0) {
 				setChapterThemes(prev => [...prev, ...newlyCreatedThemes])
 			}
+			setSelectedTopic(prev => prev?.id === topicId ? { ...prev, title: data.title, description: data.description || null, url: data.url || undefined, themeIds: finalThemeIds } : prev)
 			setEditingTopicId(null)
+			return true
 		} catch {
-			// silent
+			return false
 		} finally {
 			setSavingTopic(false)
 		}
@@ -229,13 +244,12 @@ export function MeetingPage() {
 		}
 	}
 
-	const handleMarkDiscussed = async () => {
-		if (!selectedTopic) return
+	const handleMarkDiscussed = async (topic: Topic) => {
 		try {
-			await updateTopicStatus(selectedTopic.id, selectedTopic, 'DISCUSSED')
+			await updateTopicStatus(topic.id, topic, 'DISCUSSED')
 			setMeeting(prev => prev ? {
 				...prev,
-				topics: prev.topics?.map(t => t.id === selectedTopic.id ? {...selectedTopic, status: 'DISCUSSED'} : t) || []
+				topics: prev.topics?.map(t => t.id === topic.id ? {...topic, status: 'DISCUSSED'} : t) || []
 			} : prev)
 		} catch {
 			// keep modal open, user can retry
@@ -244,13 +258,12 @@ export function MeetingPage() {
 		}
 	}
 
-	const handleSkip = async () => {
-		if (!selectedTopic) return
+	const handleSkip = async (topic: Topic) => {
 		try {
-			await updateTopicStatus(selectedTopic.id, selectedTopic, 'PENDING')
+			await updateTopicStatus(topic.id, topic, 'PENDING')
 			setMeeting(prev => prev ? {
 				...prev,
-				topics: prev.topics?.map(t => t.id === selectedTopic.id ? {...selectedTopic, status: 'PENDING'} : t) || []
+				topics: prev.topics?.map(t => t.id === topic.id ? {...topic, status: 'PENDING'} : t) || []
 			} : prev)
 		} catch {
 			// silent
@@ -271,22 +284,16 @@ export function MeetingPage() {
 		}
 	}
 
-	const handleSaveNotes = async () => {
-		if (!meeting) return
-		if (discussionNotesValue === (meeting.discussionNotes || '')) return
-		setSavingNotes(true)
-		try {
-			await updateMeeting(meeting.id, {
-				discussionNotes: discussionNotesValue,
-				chapterId: meeting.chapterId
-			})
-			setMeeting(prev => prev ? { ...prev, discussionNotes: discussionNotesValue } : prev)
-		} catch {
-			// silent — textarea keeps the unsaved value so the user can retry (e.g. on blur again)
-		} finally {
-			setSavingNotes(false)
-		}
+	// The submitter's name, or undefined while member names load (or for topics from
+	// before owners were recorded). Owners who have left the chapter aren't in the list.
+	const submittedBy = (topic: Topic) => {
+		if (!topic.ownerId || !memberNames) return undefined
+		return memberNames[topic.ownerId] ?? 'a former member'
 	}
+
+	// Only a wheel topic's owner can remove it. Topics from before owners were
+	// recorded have no owner, so any member can remove those.
+	const canRemove = (topic: Topic) => !topic.ownerId || topic.ownerId === userId
 
 	if (loading) return (
 		<div className="flex flex-col items-center justify-center min-h-screen">
@@ -304,8 +311,10 @@ export function MeetingPage() {
 		)
 	}
 
-	const pendingTopics = meeting?.topics?.filter(t => t.status === 'PENDING') || []
-	const discussedTopics = meeting?.topics?.filter(t => t.status === 'DISCUSSED') || []
+	const wheelTopics = meeting?.topics?.filter(t => t.type === 'WHEEL') || []
+	const discussionTopics = meeting?.topics?.filter(t => t.type === 'DISCUSSION') || []
+	const pendingTopics = wheelTopics.filter(t => t.status === 'PENDING')
+	const discussedTopics = wheelTopics.filter(t => t.status === 'DISCUSSED')
 	return (
 		<div className="min-h-screen bg-cream">
 			<Nav showLogout={true} showProfile={true} username={name}/>
@@ -363,13 +372,15 @@ export function MeetingPage() {
 													submitLabel="Save"
 													pendingLabel="Saving…"
 													submitting={savingTopic}
-													onSubmit={data => handleSaveTopic(topic.id, data)}
+													onSubmit={async data => { await handleSaveTopic(topic.id, data) }}
 													onCancel={() => setEditingTopicId(null)}
 												/>
 											) : (
 												<TopicCard
 													topic={topic}
 													chapterThemes={chapterThemes}
+													submittedBy={submittedBy(topic)}
+													canRemove={canRemove(topic)}
 													onEdit={handleEditTopicStart}
 													onDelete={handleDeleteTopic}
 												/>
@@ -407,7 +418,7 @@ export function MeetingPage() {
 						{/* Wheel */}
 						<div className="bg-white rounded border border-warm-border relative p-6" style={{ boxShadow: 'var(--shadow)' }}>
 							<SpinWheel
-								topics={meeting.topics || []}
+								topics={wheelTopics}
 								spinning={spinning}
 								onSpinStart={() => setSpinning(true)}
 								onSpinEnd={handleSpinEnd}
@@ -415,31 +426,31 @@ export function MeetingPage() {
 								updateMeetingStatus={handleStatusUpdate}
 							/>
 							<TopicModal
+								key={selectedTopic?.id ?? 'none'}
 								topic={selectedTopic}
+								submittedBy={selectedTopic ? submittedBy(selectedTopic) : undefined}
 								chapterThemes={chapterThemes}
 								onMarkDiscussed={handleMarkDiscussed}
 								onSkip={handleSkip}
+								onSave={handleSaveTopic}
 								onClose={() => setSelectedTopic(null)}
 								readOnly={selectedTopic?.status === 'DISCUSSED'}
 								isAbsolute={true}
 							/>
 						</div>
 
-						{/* Discussion Notes */}
-						<div className="bg-white rounded border border-warm-border p-6" style={{ boxShadow: 'var(--shadow)' }}>
-							<div className="flex items-center justify-between mb-3">
-								<h3 className="font-heading text-forest-deep">Discussion Notes</h3>
-								{savingNotes && <span className="text-xs text-stone-muted">Saving…</span>}
-							</div>
-							<textarea
-								value={discussionNotesValue}
-								onChange={e => setDiscussionNotesValue(e.target.value)}
-								onBlur={handleSaveNotes}
-								placeholder="Notes from the discussion…"
-								rows={8}
-								className="w-full bg-transparent border border-warm-border rounded text-sm text-stone focus:outline-none focus:border-terracotta p-3 resize-y"
-							/>
-						</div>
+						{/* Discussion Topics */}
+						<DiscussionTopics
+							topics={discussionTopics}
+							chapterThemes={chapterThemes}
+							submittedBy={submittedBy}
+							adding={addingDiscussion}
+							saving={savingTopic}
+							addError={discussionError}
+							onAdd={data => handleAddTopic(data, 'DISCUSSION')}
+							onSave={handleSaveTopic}
+							onDelete={handleDeleteTopic}
+						/>
 					</div>
 				</div>
 			</main>

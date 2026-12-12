@@ -9,6 +9,7 @@ import (
 )
 
 var ErrNotMember = errors.New("user is not a member of this chapter")
+var ErrNotOwner = errors.New("user is not the owner of this chapter")
 
 // IsMember checks whether a user belongs to a chapter.
 // Exported (capitalized) so other packages can import and use it.

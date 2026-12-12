@@ -93,10 +93,14 @@ func main() {
 		r.Get("/api/chapters/{id}", chapterHandler.GetByID)
 		r.Patch("/api/chapters/{id}", chapterHandler.Update)
 		r.Delete("/api/chapters/{id}", chapterHandler.Delete)
+		r.Post("/api/chapters/{id}/leave", chapterHandler.Leave)
 
 		// Members
 		r.Post("/api/members", memberHandler.Create)
 		r.Patch("/api/members/{id}", memberHandler.Update)
+		r.Delete("/api/members/{id}", memberHandler.Remove)
+		r.Post("/api/members/{id}/make-admin", memberHandler.MakeAdmin)
+		r.Post("/api/members/{id}/remove-admin", memberHandler.RemoveAdmin)
 
 		// Meetings
 		r.Post("/api/meetings", meetingHandler.Create)
@@ -112,6 +116,7 @@ func main() {
 
 		// Topics
 		r.Post("/api/topics", topicHandler.Create)
+		r.Get("/api/topics/mine", topicHandler.ListMine)
 		r.Patch("/api/topics/{id}", topicHandler.Update)
 		r.Delete("/api/topics/{id}", topicHandler.Delete)
 
@@ -124,7 +129,8 @@ func main() {
 		r.Get("/api/users/me/salt", userHandler.GetSalt)
 		r.Get("/api/users/me", userHandler.GetByID)
 		r.Patch("/api/users/me", userHandler.Update)
-		r.Delete("/api/users/me", userHandler.Update)
+		r.Patch("/api/users/me/themes", userHandler.UpdateThemes)
+		r.Delete("/api/users/me", userHandler.Delete)
 
 		// Invites (creation + acceptance require auth; GET by token does not — registered below)
 		r.Post("/api/chapters/{id}/invites", inviteHandler.Create)

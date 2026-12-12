@@ -55,6 +55,46 @@ func (h *MemberHandler) Create(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(member)
 }
 
+func (h *MemberHandler) MakeAdmin(w http.ResponseWriter, r *http.Request) {
+	memberID := chi.URLParam(r, "id")
+	requesterID := middleware.UserIDFromContext(r.Context())
+
+	member, err := h.members.MakeAdmin(r.Context(), memberID, requesterID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(member)
+}
+
+func (h *MemberHandler) RemoveAdmin(w http.ResponseWriter, r *http.Request) {
+	memberID := chi.URLParam(r, "id")
+	requesterID := middleware.UserIDFromContext(r.Context())
+
+	member, err := h.members.RemoveAdmin(r.Context(), memberID, requesterID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(member)
+}
+
+func (h *MemberHandler) Remove(w http.ResponseWriter, r *http.Request) {
+	memberID := chi.URLParam(r, "id")
+	requesterID := middleware.UserIDFromContext(r.Context())
+
+	if err := h.members.Remove(r.Context(), memberID, requesterID); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *MemberHandler) Update(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		EncryptedBlob []byte `json:"encryptedBlob"`

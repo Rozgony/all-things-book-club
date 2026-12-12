@@ -23,10 +23,18 @@ type UserInput struct {
 	Nonce         []byte `json:"nonce"`
 }
 
-type User struct {
-	ID            string `json:"id"`
+// UserThemesInput is the encrypted list of a user's personal topic themes.
+type UserThemesInput struct {
 	EncryptedBlob []byte `json:"encryptedBlob"`
 	Nonce         []byte `json:"nonce"`
+}
+
+type User struct {
+	ID                  string `json:"id"`
+	EncryptedBlob       []byte `json:"encryptedBlob"`
+	Nonce               []byte `json:"nonce"`
+	ThemesEncryptedBlob []byte `json:"themesEncryptedBlob"`
+	ThemesNonce         []byte `json:"themesNonce"`
 }
 
 // GetOrCreateSalt is the frontend's first call on login — it needs the salt
@@ -64,13 +72,29 @@ func (s *UserService) GetOrCreateSalt(ctx context.Context, userID string) (strin
 func (s *UserService) GetByID(ctx context.Context, userID string) (*User, error) {
 	var u User
 	err := s.db.QueryRow(ctx, `
-		SELECT id, encrypted_blob, nonce
+		SELECT id, encrypted_blob, nonce, themes_encrypted_blob, themes_nonce
 		FROM users
 		WHERE id = $1
 	`, userID).
-		Scan(&u.ID, &u.EncryptedBlob, &u.Nonce)
+		Scan(&u.ID, &u.EncryptedBlob, &u.Nonce, &u.ThemesEncryptedBlob, &u.ThemesNonce)
 	if err != nil {
 		return nil, fmt.Errorf("UserService.GetByID: %w", err)
+	}
+	return &u, nil
+}
+
+// UpdateThemes writes the encrypted personal-themes blob. It never touches the profile blob.
+func (s *UserService) UpdateThemes(ctx context.Context, input UserThemesInput, userID string) (*User, error) {
+	var u User
+	err := s.db.QueryRow(ctx, `
+		UPDATE users
+		SET themes_encrypted_blob = $1, themes_nonce = $2
+		WHERE id = $3
+		RETURNING id, encrypted_blob, nonce, themes_encrypted_blob, themes_nonce
+	`, input.EncryptedBlob, input.Nonce, userID).
+		Scan(&u.ID, &u.EncryptedBlob, &u.Nonce, &u.ThemesEncryptedBlob, &u.ThemesNonce)
+	if err != nil {
+		return nil, fmt.Errorf("UserService.UpdateThemes: %w", err)
 	}
 	return &u, nil
 }
@@ -83,9 +107,9 @@ func (s *UserService) Update(ctx context.Context, input UserInput, userID string
 		SET encrypted_blob = COALESCE($1, encrypted_blob),
 			nonce = COALESCE($2, nonce)
 		WHERE id = $3
-		RETURNING id, encrypted_blob, nonce
+		RETURNING id, encrypted_blob, nonce, themes_encrypted_blob, themes_nonce
 	`, input.EncryptedBlob, input.Nonce, userID).
-		Scan(&u.ID, &u.EncryptedBlob, &u.Nonce)
+		Scan(&u.ID, &u.EncryptedBlob, &u.Nonce, &u.ThemesEncryptedBlob, &u.ThemesNonce)
 	if err != nil {
 		return nil, fmt.Errorf("UserService.Update: %w", err)
 	}

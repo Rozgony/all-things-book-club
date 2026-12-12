@@ -10,7 +10,8 @@ function makeTopic(overrides: Partial<Topic> = {}): Topic {
   return {
     id: 'topic-1',
     chapterId: 'c1',
-    createdById: null,
+    type: 'WHEEL',
+    ownerId: null,
     status: 'PENDING',
     createdAt: '2026-01-01T00:00:00.000Z',
     title: 'Dune',
@@ -54,5 +55,33 @@ describe('TopicCard', () => {
 
     await user.click(screen.getByText('remove'))
     expect(onDelete).toHaveBeenCalledWith('topic-1')
+  })
+
+  it('shows who submitted the topic when a name is provided', () => {
+    render(<TopicCard topic={makeTopic()} chapterThemes={chapterThemes} onEdit={vi.fn()} onDelete={vi.fn()} submittedBy="Alex" />)
+    expect(screen.getByText('Submitted by Alex')).toBeInTheDocument()
+  })
+
+  it('omits the submitter line when no name is provided', () => {
+    render(<TopicCard topic={makeTopic()} chapterThemes={chapterThemes} onEdit={vi.fn()} onDelete={vi.fn()} />)
+    expect(screen.queryByText(/Submitted by/)).not.toBeInTheDocument()
+  })
+
+  it('hides the remove button when the viewer cannot remove the topic, but still allows editing', () => {
+    render(<TopicCard topic={makeTopic()} chapterThemes={chapterThemes} onEdit={vi.fn()} onDelete={vi.fn()} canRemove={false} />)
+    expect(screen.queryByText('remove')).not.toBeInTheDocument()
+    expect(screen.getByTitle('Edit topic')).toBeInTheDocument()
+  })
+
+  it('shows a send action only when onSend is provided', async () => {
+    const onSend = vi.fn()
+    const user = userEvent.setup()
+    const topic = makeTopic()
+    const { rerender } = render(<TopicCard topic={topic} chapterThemes={chapterThemes} onEdit={vi.fn()} onDelete={vi.fn()} />)
+    expect(screen.queryByTitle('Send to a meeting')).not.toBeInTheDocument()
+
+    rerender(<TopicCard topic={topic} chapterThemes={chapterThemes} onEdit={vi.fn()} onDelete={vi.fn()} onSend={onSend} />)
+    await user.click(screen.getByTitle('Send to a meeting'))
+    expect(onSend).toHaveBeenCalledWith(topic)
   })
 })

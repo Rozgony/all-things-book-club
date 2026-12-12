@@ -6,8 +6,9 @@ import { useAuthStore } from '../../../store/authStore'
 import { createTopic, updateTopicStatus, updateTopicContent, deleteTopic } from '../../../api/topics'
 import { getThemesByChapterId, linkThemeToTopic, unlinkThemeFromTopic } from '../../../api/themes'
 import { updateMeeting, getMeetingById } from '../../../api/meetings'
+import { getChapterAndSetKey } from '../../../api/chapters'
 import { getMyProfile } from '../../../api/users'
-import { MeetingStatus, type Meeting, type Topic } from '../../../api/types'
+import { MeetingStatus, type Chapter, type Meeting, type Topic } from '../../../api/types'
 
 const navigateMock = vi.fn()
 
@@ -63,16 +64,19 @@ vi.mock('../TopicModal', () => ({
     topic,
     onMarkDiscussed,
     onSkip,
+    submittedBy,
   }: {
     topic: Topic | null
-    onMarkDiscussed: () => void
-    onSkip: () => void
+    onMarkDiscussed: (topic: Topic) => void
+    onSkip: (topic: Topic) => void
+    submittedBy?: string
   }) =>
     topic ? (
       <div data-testid="topic-modal">
         <span>selected:{topic.title}</span>
-        <button onClick={onMarkDiscussed}>Mark Discussed</button>
-        <button onClick={onSkip}>Skip</button>
+        {submittedBy && <span>modal-by:{submittedBy}</span>}
+        <button onClick={() => onMarkDiscussed(topic)}>Mark Discussed</button>
+        <button onClick={() => onSkip(topic)}>Skip</button>
       </div>
     ) : null,
 }))
@@ -102,15 +106,20 @@ vi.mock('../TopicCard', () => ({
     topic,
     onEdit,
     onDelete,
+    submittedBy,
+    canRemove = true,
   }: {
     topic: Topic
     onEdit: (t: Topic) => void
     onDelete: (id: string) => void
+    submittedBy?: string
+    canRemove?: boolean
   }) => (
     <div>
       <span>card:{topic.title}</span>
+      {submittedBy && <span>by:{submittedBy}</span>}
       <button onClick={() => onEdit(topic)}>Edit {topic.title}</button>
-      <button onClick={() => onDelete(topic.id)}>Delete {topic.title}</button>
+      {canRemove && <button onClick={() => onDelete(topic.id)}>Delete {topic.title}</button>}
     </div>
   ),
 }))
@@ -133,9 +142,32 @@ vi.mock('../../../api/meetings', () => ({
   getMeetingById: vi.fn(),
 }))
 
+vi.mock('../../../api/chapters', () => ({
+  getChapterAndSetKey: vi.fn(),
+}))
+
 vi.mock('../../../api/users', () => ({
   getMyProfile: vi.fn(),
 }))
+
+function makeTopic(overrides: Partial<Topic> = {}): Topic {
+  return {
+    id: 't1', chapterId: 'c1', type: 'WHEEL', ownerId: null, status: 'PENDING',
+    createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
+    ...overrides,
+  }
+}
+
+function makeChapter(): Chapter {
+  return {
+    id: 'c1', creatorId: 'u1', isPublic: false, encryptedBlob: null, nonce: null, encryptedChapterKey: null, keyNonce: null,
+    name: 'Sci-Fi Book Club', description: null, createdAt: '2026-01-01T00:00:00.000Z',
+    chapterMembers: [
+      { id: 'cm1', userId: 'u1', chapterId: 'c1', role: 'ADMIN', name: 'Alex' },
+      { id: 'cm2', userId: 'u2', chapterId: 'c1', role: 'MEMBER', name: 'Jamie' },
+    ],
+  }
+}
 
 function makeMeeting(overrides: Partial<Meeting> = {}): Meeting {
   return {
@@ -146,8 +178,8 @@ function makeMeeting(overrides: Partial<Meeting> = {}): Meeting {
     status: MeetingStatus.ACTIVE,
     recurringGroupId: null,
     topics: [
-      { id: 't1', chapterId: 'c1', createdById: null, status: 'PENDING', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null },
-      { id: 't2', chapterId: 'c1', createdById: null, status: 'PENDING', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic Two', description: null },
+      makeTopic({ id: 't1', title: 'Topic One' }),
+      makeTopic({ id: 't2', title: 'Topic Two' }),
     ],
     ...overrides,
   }
@@ -158,6 +190,7 @@ describe('MeetingPage', () => {
     navigateMock.mockClear()
     vi.mocked(useAuthStore).mockImplementation((selector) => selector({ timezone: null } as never))
     vi.mocked(getMyProfile).mockResolvedValue({ id: 'u1', email: 'a@b.com', name: 'Alex', avatarUrl: null, timezone: 'UTC' })
+    vi.mocked(getChapterAndSetKey).mockResolvedValue(makeChapter())
     vi.mocked(getThemesByChapterId).mockResolvedValue([])
     vi.mocked(linkThemeToTopic).mockResolvedValue({ themeId: 'new-theme-1', createdAt: '2026-01-01T00:00:00.000Z' })
     vi.mocked(unlinkThemeFromTopic).mockResolvedValue(undefined)
@@ -193,14 +226,15 @@ describe('MeetingPage', () => {
   it('adds a new topic and links its new theme', async () => {
     vi.mocked(getMeetingById).mockResolvedValue(makeMeeting({ topics: [] }))
     vi.mocked(createTopic).mockResolvedValue({
-      id: 't3', chapterId: 'c1', createdById: null, status: 'PENDING', createdAt: '2026-01-01T00:00:00.000Z', title: 'New Topic', description: null,
+      id: 't3', chapterId: 'c1', ownerId: null, type: 'WHEEL', status: 'PENDING', createdAt: '2026-01-01T00:00:00.000Z', title: 'New Topic', description: null,
     })
     const user = userEvent.setup()
     render(<MeetingPage />)
 
-    await user.click(await screen.findByRole('button', { name: 'Submit Add' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Submit Add' })).toHaveLength(2))
+    await user.click(screen.getAllByRole('button', { name: 'Submit Add' })[0])
 
-    await waitFor(() => expect(createTopic).toHaveBeenCalledWith('c1', 'm1', 'New Topic', undefined, ''))
+    await waitFor(() => expect(createTopic).toHaveBeenCalledWith('c1', 'm1', 'New Topic', undefined, '', 'WHEEL'))
     expect(linkThemeToTopic).toHaveBeenCalledWith('t3', 'c1', { name: 'NewTheme' })
     expect(await screen.findByText('card:New Topic')).toBeInTheDocument()
   })
@@ -208,7 +242,7 @@ describe('MeetingPage', () => {
   it('edits an existing topic and reconciles its themes', async () => {
     vi.mocked(getMeetingById).mockResolvedValue(makeMeeting())
     vi.mocked(updateTopicContent).mockResolvedValue({
-      id: 't1', chapterId: 'c1', createdById: null, status: 'PENDING', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
+      id: 't1', chapterId: 'c1', ownerId: null, type: 'WHEEL', status: 'PENDING', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
     })
     const user = userEvent.setup()
     render(<MeetingPage />)
@@ -237,7 +271,7 @@ describe('MeetingPage', () => {
   it('selects a topic when the spin ends', async () => {
     vi.mocked(getMeetingById).mockResolvedValue(makeMeeting())
     vi.mocked(updateTopicStatus).mockResolvedValue({
-      id: 't1', chapterId: 'c1', createdById: null, status: 'SELECTED', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
+      id: 't1', chapterId: 'c1', ownerId: null, type: 'WHEEL', status: 'SELECTED', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
     })
     const user = userEvent.setup()
     render(<MeetingPage />)
@@ -251,7 +285,7 @@ describe('MeetingPage', () => {
   it('marks the selected topic as discussed and moves it to the discussed list', async () => {
     vi.mocked(getMeetingById).mockResolvedValue(makeMeeting())
     vi.mocked(updateTopicStatus).mockResolvedValue({
-      id: 't1', chapterId: 'c1', createdById: null, status: 'DISCUSSED', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
+      id: 't1', chapterId: 'c1', ownerId: null, type: 'WHEEL', status: 'DISCUSSED', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
     })
     const user = userEvent.setup()
     render(<MeetingPage />)
@@ -268,7 +302,7 @@ describe('MeetingPage', () => {
   it('skips the selected topic and closes the modal', async () => {
     vi.mocked(getMeetingById).mockResolvedValue(makeMeeting())
     vi.mocked(updateTopicStatus).mockResolvedValue({
-      id: 't1', chapterId: 'c1', createdById: null, status: 'PENDING', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
+      id: 't1', chapterId: 'c1', ownerId: null, type: 'WHEEL', status: 'PENDING', createdAt: '2026-01-01T00:00:00.000Z', title: 'Topic One', description: null,
     })
     const user = userEvent.setup()
     render(<MeetingPage />)
@@ -305,17 +339,102 @@ describe('MeetingPage', () => {
     await waitFor(() => expect(updateMeeting).toHaveBeenCalledWith('m1', expect.objectContaining({ chapterId: 'c1' })))
   })
 
-  it('saves discussion notes when the textarea loses focus', async () => {
-    vi.mocked(getMeetingById).mockResolvedValue(makeMeeting({ discussionNotes: '' }))
+  it('keeps discussion topics off the wheel and lists them under Discussion Topics', async () => {
+    vi.mocked(getMeetingById).mockResolvedValue(makeMeeting({
+      topics: [
+        makeTopic({ id: 't1', title: 'Wheel Topic' }),
+        makeTopic({ id: 'd1', type: 'DISCUSSION', title: 'Talk about the ending' }),
+      ],
+    }))
+    render(<MeetingPage />)
+
+    expect(await screen.findByText('card:Talk about the ending')).toBeInTheDocument()
+    expect(screen.getByText('Discussion Topics')).toBeInTheDocument()
+    expect(screen.getByTestId('spin-wheel')).toHaveTextContent('1 pending')
+    // Only the wheel topic is awaiting discussion.
+    expect(screen.getAllByText(/^card:/)).toHaveLength(2)
+  })
+
+  it('adds a discussion topic through the shared topic form', async () => {
+    vi.mocked(getMeetingById).mockResolvedValue(makeMeeting({ topics: [] }))
+    vi.mocked(createTopic).mockResolvedValue(makeTopic({ id: 'd2', type: 'DISCUSSION', title: 'New Topic' }))
     const user = userEvent.setup()
     render(<MeetingPage />)
 
-    const textarea = await screen.findByPlaceholderText('Notes from the discussion…')
-    await user.type(textarea, 'Great discussion')
-    await user.tab()
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Submit Add' })).toHaveLength(2))
+    await user.click(screen.getAllByRole('button', { name: 'Submit Add' })[1])
 
-    await waitFor(() =>
-      expect(updateMeeting).toHaveBeenCalledWith('m1', { discussionNotes: 'Great discussion', chapterId: 'c1' })
-    )
+    await waitFor(() => expect(createTopic).toHaveBeenCalledWith('c1', 'm1', 'New Topic', undefined, '', 'DISCUSSION'))
+    expect(linkThemeToTopic).toHaveBeenCalledWith('d2', 'c1', { name: 'NewTheme' })
+    expect(await screen.findByText('card:New Topic')).toBeInTheDocument()
+    // A discussion topic never reaches the wheel.
+    expect(screen.getByTestId('spin-wheel')).toHaveTextContent('0 pending')
+  })
+
+  it('edits and deletes a discussion topic', async () => {
+    vi.mocked(getMeetingById).mockResolvedValue(makeMeeting({
+      topics: [makeTopic({ id: 'd1', type: 'DISCUSSION', title: 'Talk about the ending', ownerId: 'u2' })],
+    }))
+    vi.mocked(updateTopicContent).mockResolvedValue(makeTopic({ id: 'd1', type: 'DISCUSSION' }))
+    vi.mocked(deleteTopic).mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    render(<MeetingPage />)
+
+    // Any member can edit someone else's discussion topic...
+    await user.click(await screen.findByRole('button', { name: 'Edit Talk about the ending' }))
+    await user.click(screen.getByRole('button', { name: 'Submit Save' }))
+    await waitFor(() => expect(updateTopicContent).toHaveBeenCalledWith('d1', 'c1', '2026-01-01T00:00:00.000Z', 'Talk about the ending', undefined, undefined))
+
+    // ...and remove it, even though they didn't submit it.
+    await user.click(await screen.findByRole('button', { name: 'Delete Talk about the ending' }))
+    await waitFor(() => expect(deleteTopic).toHaveBeenCalledWith('d1'))
+  })
+
+  it('shows who submitted each topic, and "a former member" when the owner has left', async () => {
+    vi.mocked(getMeetingById).mockResolvedValue(makeMeeting({
+      topics: [
+        makeTopic({ id: 't1', title: 'From Jamie', ownerId: 'u2' }),
+        makeTopic({ id: 't2', title: 'From Someone Gone', ownerId: 'u9' }),
+        makeTopic({ id: 't3', title: 'Legacy Topic', ownerId: null }),
+      ],
+    }))
+    render(<MeetingPage />)
+
+    expect(await screen.findByText('by:Jamie')).toBeInTheDocument()
+    expect(screen.getByText('by:a former member')).toBeInTheDocument()
+    // Topics from before owners were recorded have no submitter to show.
+    expect(screen.getAllByText(/^by:/)).toHaveLength(2)
+  })
+
+  it('shows the submitter in the selected topic modal', async () => {
+    vi.mocked(getMeetingById).mockResolvedValue(makeMeeting({
+      topics: [makeTopic({ id: 't1', title: 'From Jamie', ownerId: 'u2' })],
+    }))
+    vi.mocked(updateTopicStatus).mockResolvedValue(makeTopic({ id: 't1', status: 'SELECTED' }))
+    const user = userEvent.setup()
+    render(<MeetingPage />)
+
+    await screen.findByText('by:Jamie')
+    await user.click(screen.getByRole('button', { name: 'Trigger spin end' }))
+
+    expect(await screen.findByText('modal-by:Jamie')).toBeInTheDocument()
+  })
+
+  it('only lets the owner remove a wheel topic', async () => {
+    vi.mocked(getMeetingById).mockResolvedValue(makeMeeting({
+      topics: [
+        makeTopic({ id: 't1', title: 'Mine', ownerId: 'u1' }),
+        makeTopic({ id: 't2', title: 'Theirs', ownerId: 'u2' }),
+        makeTopic({ id: 't3', title: 'Legacy', ownerId: null }),
+      ],
+    }))
+    render(<MeetingPage />)
+
+    expect(await screen.findByRole('button', { name: 'Delete Mine' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete Theirs' })).not.toBeInTheDocument()
+    // Topics from before owners were recorded have no owner, so any member can remove them.
+    expect(screen.getByRole('button', { name: 'Delete Legacy' })).toBeInTheDocument()
+    // Everyone can still edit it.
+    expect(screen.getByRole('button', { name: 'Edit Theirs' })).toBeInTheDocument()
   })
 })

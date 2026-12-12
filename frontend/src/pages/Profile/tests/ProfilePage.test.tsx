@@ -45,6 +45,14 @@ vi.mock('../CreateChapterForm', () => ({
   ),
 }))
 
+vi.mock('../MyTopics', () => ({
+  MyTopics: ({ chapters, chaptersLoading }: { chapters: Chapter[]; chaptersLoading: boolean }) => (
+    <div data-testid="my-topics">
+      {chaptersLoading ? 'chapters loading' : `chapters ready: ${chapters.map(c => c.name).join(',')}`}
+    </div>
+  ),
+}))
+
 vi.mock('../ProfileSection', () => ({
   ProfileSection: ({
     profile,
@@ -110,6 +118,17 @@ describe('ProfilePage', () => {
 
     expect(await screen.findByTestId('profile-section')).toHaveTextContent('profile:Alex')
     expect(screen.getByText('chapter:Sci-Fi Club')).toBeInTheDocument()
+  })
+
+  it('gives My Topics the loaded chapters so a topic can be sent to their meetings', async () => {
+    vi.mocked(getMyProfile).mockResolvedValue(makeProfile())
+    vi.mocked(getChapters).mockResolvedValue([
+      { id: 'c1', creatorId: 'u1', isPublic: false, encryptedBlob: null, nonce: null, encryptedChapterKey: null, keyNonce: null, name: 'Sci-Fi Club', description: null, createdAt: '2026-01-01T00:00:00.000Z' },
+    ])
+    render(<ProfilePage />)
+
+    expect(await screen.findByTestId('my-topics')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('my-topics')).toHaveTextContent('chapters ready: Sci-Fi Club'))
   })
 
   it('shows an empty state when the user has no chapters', async () => {

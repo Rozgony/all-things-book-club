@@ -1,6 +1,6 @@
 # Password Change Plan: E2EE Key Rotation
 
-The Argon2id `userKey` (profile blob *and* chapter-key wrapping, see `documentation/Invite-Plan.md`) is a deterministic function of the user's password. Changing the password changes it. Every `chapter_members.encrypted_chapter_key` row the user owns was wrapped to their *old* `userKey` and must be re-wrapped to the new one, or that member permanently loses access to their own chapters.
+The Argon2id `userKey` (profile blob, personal-themes blob, personal topics, *and* chapter-key wrapping, see `documentation/Invite-Plan.md`) is a deterministic function of the user's password. Changing the password changes it. Every `chapter_members.encrypted_chapter_key` row the user owns was wrapped to their *old* `userKey` and must be re-wrapped to the new one, or that member permanently loses access to their own chapters. The same goes for everything else encrypted directly with the `userKey`: the profile and personal-themes blobs and every personal topic.
 
 > **Existing gap:** `frontend/src/pages/Profile/ProfilePage.tsx` already has a password-change UI (`passwordValue`/`confirmPasswordValue` fields, `ProfileSection.tsx`) that calls `supabase.auth.updateUser({ password })` directly — **with no key rotation at all**. This is a live bug: today, changing your password silently orphans every chapter key you hold. This plan fixes that flow rather than building a new one from scratch.
 
@@ -57,17 +57,28 @@ Reversing the order (Supabase password first) is worse: if the DB rotation then 
     EncryptedChapterKey []byte `json:"encryptedChapterKey"`
     KeyNonce            []byte `json:"keyNonce"`
   }
+  type PersonalTopicUpdate struct {
+    Id            string `json:"id"`
+    EncryptedBlob []byte `json:"encryptedBlob"`
+    Nonce         []byte `json:"nonce"`
+  }
   type RotateKeysInput struct {
     EncryptedBlob []byte             `json:"encryptedBlob"`
     Nonce         []byte             `json:"nonce"`
+    // The personal-themes blob (users.themes_encrypted_blob) is a second userKey blob and must be re-encrypted too.
+    ThemesEncryptedBlob []byte       `json:"themesEncryptedBlob"`
+    ThemesNonce         []byte       `json:"themesNonce"`
     ChapterKeys   []ChapterKeyUpdate `json:"chapterKeys"`
+    // Personal topics (topics.type = 'PERSONAL') are encrypted with the userKey, so each one must be re-encrypted.
+    PersonalTopics []PersonalTopicUpdate `json:"personalTopics"`
   }
   ```
 - [ ] **0.2** Add `RotateKeys(ctx, userID string, input RotateKeysInput) error` — single `pgx` transaction:
-  1. `UPDATE users SET encrypted_blob=$1, nonce=$2 WHERE id=$3`
+  1. `UPDATE users SET encrypted_blob=$1, nonce=$2, themes_encrypted_blob=$3, themes_nonce=$4 WHERE id=$5`
   2. For each entry in `ChapterKeys`: `UPDATE chapter_members SET encrypted_chapter_key=$1, key_nonce=$2 WHERE chapter_id=$3 AND user_id=$4` (scoping to `user_id=$4`, the authenticated caller, is defense-in-depth — a caller can only ever rewrap their own membership rows, never someone else's in the same chapter)
   3. Sum the rows affected by step 2; if it doesn't equal `len(input.ChapterKeys)`, roll back and return a sentinel `ErrChapterListStale` (guards against the client operating on an out-of-date `GET /api/chapters` snapshot — e.g. joining a new chapter in another tab mid-rotation)
-  4. Commit
+  4. For each entry in `PersonalTopics`: `UPDATE topics SET encrypted_blob=$1, nonce=$2 WHERE id=$3 AND owner_id=$4 AND type='PERSONAL'`; if the rows affected don't equal `len(input.PersonalTopics)`, roll back and return `ErrChapterListStale` (same stale-snapshot guard, for a personal topic added in another tab mid-rotation)
+  5. Commit
 - [ ] **0.3** `backend-go/internal/routes/users.go` — add `RotateKeys` handler for `PATCH /api/users/me/keys` (auth required); map `ErrChapterListStale` → 409 Conflict
 - [ ] **0.4** Wire `r.Patch("/api/users/me/keys", userHandler.RotateKeys)` in `main.go`'s protected route group
 
@@ -84,9 +95,9 @@ Reversing the order (Supabase password first) is worse: if the DB rotation then 
   4. `deriveUserKey(currentPassword, salt)` → `oldUserKey`
   5. `getChapters()` (fresh fetch, not a cached list) → for each chapter, `decryptChapterKey(encryptedChapterKey, keyNonce, oldUserKey)` — returns a `CryptoKey` directly, ready to re-wrap
   6. `deriveUserKey(newPassword, salt)` → `newUserKey`
-  7. Re-`encrypt()` the profile blob (name/avatarUrl/timezone) with `newUserKey`
-  8. For each chapter, `encryptChapterKey(chapterKeyCryptoKey, newUserKey)` → new `{ encryptedChapterKey, keyNonce }`
-  9. Call `rotateKeys({ encryptedBlob, nonce, chapterKeys: [{ chapterId, ... }] })` — **on failure, stop here**, show an error, change nothing else; safe to retry immediately
+  7. Re-`encrypt()` the profile blob (name/avatarUrl/timezone) **and the personal-themes blob** with `newUserKey`. The theme list is read fresh from `GET /api/users/me` and decrypted with `oldUserKey` first
+  8. For each chapter, `encryptChapterKey(chapterKeyCryptoKey, newUserKey)` → new `{ encryptedChapterKey, keyNonce }`. Also fetch the user's personal topics (`GET /api/topics/mine`), decrypt each with `oldUserKey`, and re-encrypt it with `newUserKey` — **without this, every personal topic becomes unreadable after the password change**
+  9. Call `rotateKeys({ encryptedBlob, nonce, themesEncryptedBlob, themesNonce, chapterKeys: [{ chapterId, ... }], personalTopics: [{ id, encryptedBlob, nonce }] })` — **on failure, stop here**, show an error, change nothing else; safe to retry immediately
   10. Only on success, call `supabase.auth.updateUser({ password: newPassword })`
   11. If step 10 fails, show a distinct "Your keys were updated but the password change didn't finish" error with a **retry-step-10-only** button (do not re-run steps 1–9)
   12. On full success: `setUserKey(newUserKey)` in `keyStore.ts` so the current tab keeps working without a reload; clear all password fields

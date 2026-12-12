@@ -31,13 +31,27 @@ func (h *TopicHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	topic, err := h.topics.Create(r.Context(), input, userID)
 	if err != nil {
-		handleError(w, badRequest(err))
+		handleError(w, err)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(topic)
+}
+
+// ListMine handles GET /api/topics/mine — the caller's own PERSONAL topics.
+func (h *TopicHandler) ListMine(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.UserIDFromContext(r.Context())
+
+	topics, err := h.topics.ListPersonal(r.Context(), userID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(topics)
 }
 
 func (h *TopicHandler) Update(w http.ResponseWriter, r *http.Request) {

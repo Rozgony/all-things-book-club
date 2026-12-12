@@ -155,3 +155,14 @@ export async function deleteChapter(id: string): Promise<void> {
 	})
 	if (!res.ok) throw new Error('Failed to delete chapter')
 }
+
+// Removes the current user's own membership. The owner can't leave; they can
+// only delete the chapter.
+export async function leaveChapter(id: string): Promise<void> {
+	const headers = await getAuthHeaders()
+	const res = await fetch(`${API_BASE}/chapters/${id}/leave`, {
+		method: 'POST',
+		headers,
+	})
+	if (!res.ok) throw new Error('Failed to leave chapter')
+}

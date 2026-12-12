@@ -26,7 +26,7 @@ export function ConfirmModal({
 		<div className={`${positionClass} inset-0 bg-black/40 flex items-center justify-center z-50 p-4`}>
 			<div className="bg-white rounded border border-warm-border p-6 max-w-sm w-full" style={{ boxShadow: 'var(--shadow)' }}>
 				<h3 className="font-heading text-forest-deep mb-2">{header}</h3>
-				<p className="text-sm text-stone-muted mb-5">{bodyText}</p>
+				<div className="text-sm text-stone-muted mb-5">{bodyText}</div>
 				<div className="flex gap-3 justify-end">
 					<button
 						onClick={onCancel}

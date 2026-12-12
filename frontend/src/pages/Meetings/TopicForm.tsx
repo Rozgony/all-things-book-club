@@ -65,7 +65,7 @@ export function TopicForm({
 				value={title}
 				required={true}
 				onChange={e => setTitle(e.target.value)}
-				placeholder="Add a topic…"
+				placeholder="Add a topic"
 				className="px-3 py-2 border border-warm-border rounded bg-cream/40 text-stone text-sm focus:outline-none focus:ring-2 focus:ring-terracotta focus:border-terracotta"
 			/>
 			<div className="flex items-end gap-2">
@@ -86,7 +86,7 @@ export function TopicForm({
 			<textarea
 				value={description}
 				onChange={e => setDescription(e.target.value)}
-				placeholder="Description (optional)"
+				placeholder="Notes (optional)"
 				rows={2}
 				maxLength={600}
 				className="px-3 py-2 border border-warm-border rounded bg-cream/40 text-stone text-sm focus:outline-none focus:ring-2 focus:ring-terracotta focus:border-terracotta resize-none"

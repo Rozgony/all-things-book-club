@@ -7,7 +7,7 @@ import type { Theme } from '../../../api/types'
 const chapterThemes: Theme[] = [{ id: 't1', chapterId: 'c1', name: 'Sci-Fi', createdAt: '2026-01-01T00:00:00.000Z' }]
 
 async function fillValidForm(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByPlaceholderText('Add a topic…'), 'Dune')
+  await user.type(screen.getByPlaceholderText('Add a topic'), 'Dune')
   await user.type(screen.getByPlaceholderText('Add at least one theme'), 'Sci-Fi{Enter}')
 }
 
@@ -32,7 +32,7 @@ describe('TopicForm', () => {
     const user = userEvent.setup()
     render(<TopicForm chapterThemes={chapterThemes} onSubmit={onSubmit} />)
 
-    await user.type(screen.getByPlaceholderText('Add a topic…'), 'Dune')
+    await user.type(screen.getByPlaceholderText('Add a topic'), 'Dune')
     await user.click(screen.getByRole('button', { name: 'Add' }))
 
     expect(screen.getByText('A topic and theme required')).toBeInTheDocument()

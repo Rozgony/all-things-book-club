@@ -45,7 +45,7 @@ export function ChapterHeader({
 					/>
 				</div>
 				<div>
-					<label className="block text-xs font-semibold text-stone-muted uppercase tracking-wider mb-1.5">Description</label>
+					<label className="block text-xs font-semibold text-stone-muted uppercase tracking-wider mb-1.5">Purpose, Description, or Guiding Question</label>
 					<textarea
 						value={editDescription}
 						onChange={e => onEditDescriptionChange(e.target.value)}

@@ -5,13 +5,14 @@ import { Nav } from '../../components/Nav'
 import { ChapterHeader } from './ChapterHeader'
 import { MeetingsList } from './MeetingsList'
 import { MemberNameModal } from '../../components/MemberNameModal'
-import { getChapterAndSetKey, updateChapter, deleteChapter } from '../../api/chapters'
+import { getChapterAndSetKey, updateChapter, deleteChapter, leaveChapter } from '../../api/chapters'
 import { getMeetingsByChapterId } from '../../api/meetings'
-import { updateMemberName } from '../../api/members'
+import { updateMemberName, makeMemberAdmin, removeMemberAdmin, removeMemberFromChapter } from '../../api/members'
 import { type Chapter, type Meeting } from '../../api/types'
 import { LoadingSpinner } from '../../components/LoadingSpinner'
 import { getMyProfile } from '../../api/users'
 import { ConfirmModal } from '../../components/ConfirmModal'
+import { MemberActionsMenu, type MemberAction } from './MemberActionsMenu'
 
 export function ChapterDetailPage() {
 	const { id } = useParams<{ id: string }>()
@@ -31,6 +32,10 @@ export function ChapterDetailPage() {
 	const [editingMemberName, setEditingMemberName] = useState('')
 	const [editingMemberEncryptedBlob, setEditingMemberEncryptedBlob] = useState<string | null>(null)
 	const [editingMemberNonce, setEditingMemberNonce] = useState<string | null>(null)
+	const [memberBusyId, setMemberBusyId] = useState<string | null>(null)
+	const [memberError, setMemberError] = useState<string | null>(null)
+	const [pendingAdmin, setPendingAdmin] = useState<{ id: string; name: string } | null>(null)
+	const [pendingRemoval, setPendingRemoval] = useState<{ id: string; name: string } | null>(null)
 
 	const [editing, setEditing] = useState(false)
 	const [editName, setEditName] = useState('')
@@ -39,6 +44,9 @@ export function ChapterDetailPage() {
 	const [editError, setEditError] = useState<string | null>(null)
 
 	const [deleting, setDeleting] = useState(false)
+	const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
+	const [leaving, setLeaving] = useState(false)
+	const [leaveError, setLeaveError] = useState<string | null>(null)
 
 	useEffect(() => {
 		getMyProfile()
@@ -106,6 +114,20 @@ export function ChapterDetailPage() {
 	  }
 	}
 
+	const handleLeave = async () => {
+	  if (!id) return
+	  setLeaving(true)
+	  setLeaveError(null)
+	  try {
+	    await leaveChapter(id)
+	    navigate('/profile')
+	  } catch {
+	    setLeaveError('Failed to leave chapter')
+	    setLeaving(false)
+	    setShowLeaveConfirm(false)
+	  }
+	}
+
 	const handleDelete = async () => {
 	  setDeleting(true)
 	  try {
@@ -137,6 +159,49 @@ export function ChapterDetailPage() {
 			console.error('Failed to reload chapter:', err)
 		}
 	}
+
+	const updateMemberRole = async (memberId: string, role: 'ADMIN' | 'MEMBER', request: (id: string) => Promise<void>, failMessage: string) => {
+		setMemberBusyId(memberId)
+		setMemberError(null)
+		try {
+			await request(memberId)
+			setChapter(prev => prev ? {
+				...prev,
+				chapterMembers: prev.chapterMembers?.map(m => m.id === memberId ? { ...m, role } : m)
+			} : prev)
+		} catch {
+			setMemberError(failMessage)
+		} finally {
+			setMemberBusyId(null)
+		}
+	}
+
+	const handleMakeAdmin = (memberId: string) => updateMemberRole(memberId, 'ADMIN', makeMemberAdmin, 'Failed to make admin')
+	const handleConfirmMakeAdmin = async () => {
+		if (!pendingAdmin) return
+		await handleMakeAdmin(pendingAdmin.id)
+		setPendingAdmin(null)
+	}
+
+	const handleConfirmRemove = async () => {
+		if (!pendingRemoval) return
+		const { id } = pendingRemoval
+		setMemberBusyId(id)
+		setMemberError(null)
+		try {
+			await removeMemberFromChapter(id)
+			setChapter(prev => prev ? {
+				...prev,
+				chapterMembers: prev.chapterMembers?.filter(m => m.id !== id)
+			} : prev)
+		} catch {
+			setMemberError('Failed to remove member')
+		} finally {
+			setMemberBusyId(null)
+			setPendingRemoval(null)
+		}
+	}
+	const handleRemoveAdmin = (memberId: string) => updateMemberRole(memberId, 'MEMBER', removeMemberAdmin, 'Failed to remove admin')
 
 	if (loading) {
 		return <div className="flex flex-col items-center justify-center min-h-screen">
@@ -187,48 +252,70 @@ export function ChapterDetailPage() {
 
 				<div className="bg-white rounded border border-warm-border p-6 mb-7" style={{ boxShadow: 'var(--shadow)' }}>
 					<h3 className="font-heading text-forest-deep mb-2">Members</h3>
+					{memberError && <p className="text-sm text-red-600 mb-3">{memberError}</p>}
 					<ul className="divide-y divide-warm-border">
 					{chapter?.chapterMembers?.map(member => {
 						const isCurrentUser = member.userId === user?.id
 						// Display member's name from encrypted blob (if available) or fall back to user's profile name or unknown
 						const displayName = member.name || 'Unknown'
+						const isOwner = member.userId === chapter?.creatorId
+						const memberActions: MemberAction[] = []
+						if (isCurrentUser) {
+							memberActions.push({ label: 'Edit', onSelect: () => handleEditMemberName(member.id, displayName, member.encryptedBlob, member.nonce) })
+						}
+						if (isAdmin && member.role !== 'ADMIN') {
+							memberActions.push({ label: 'Make admin', onSelect: () => setPendingAdmin({ id: member.id, name: displayName }) })
+						}
+						if (isCreator && member.role === 'ADMIN' && !isOwner) {
+							memberActions.push({ label: 'Remove admin', onSelect: () => handleRemoveAdmin(member.id), danger: true })
+						}
+						const canRemove = !isCurrentUser && !isOwner && (isCreator || (isAdmin && member.role === 'MEMBER'))
+						if (canRemove) {
+							memberActions.push({ label: 'Remove member', onSelect: () => setPendingRemoval({ id: member.id, name: displayName }), danger: true })
+						}
 						return (
 							<li key={member.id} className="py-3 flex justify-between items-center">
 								<div className="flex-1">
-									<span className="text-sm text-stone">{displayName}</span>
+									<span className="text-sm text-stone">{displayName}{isCurrentUser ? ' (you)' : ''}</span>
 								</div>
 								<div className="flex items-center gap-2">
-									{isCurrentUser && (
-										<button
-											onClick={() => handleEditMemberName(member.id, displayName, member.encryptedBlob, member.nonce)}
-											className="text-xs px-2 py-1 text-forest border border-forest rounded hover:bg-forest-light transition-colors"
-										>
-											Edit
-										</button>
-									)}
+									{memberBusyId === member.id && <span className="text-xs text-stone-muted">Saving…</span>}
 									<span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
 										member.role === 'ADMIN'
 										? 'bg-forest-light text-forest'
 										: 'bg-cream text-stone-muted'
 									}`}>
-										{member.role.toLowerCase()}
+										{member.userId === chapter?.creatorId ? 'owner' : member.role.toLowerCase()}
 									</span>
+									{memberActions.length > 0 && (
+										<MemberActionsMenu actions={memberActions} disabled={memberBusyId === member.id} />
+									)}
 								</div>
 							</li>
 						)
 					})}
 					</ul>
 				</div>
-				{isCreator && (<div className="bg-white rounded border border-warm-border p-6" style={{ boxShadow: 'var(--shadow)' }}>
+				<div className="bg-white rounded border border-warm-border p-6" style={{ boxShadow: 'var(--shadow)' }}>
 				<h3 className="font-heading text-alert mb-4 transition-colors">Danger Zone</h3>
 					<div>			
-						<button
+						{isCreator && <button
 							onClick={() => setShowConfirm(true)}
 							disabled={deleting}
 							className="px-3 py-1 text-sm border border-alert text-alert rounded hover:bg-alert-light transition-colors disabled:opacity-50"
 						>
 							{deleting ? 'Deleting Chapter…' : 'Delete Chapter'}
-						</button>
+						</button>}
+						{!isCreator && (
+							<button
+								onClick={() => setShowLeaveConfirm(true)}
+								disabled={leaving}
+								className="px-3 py-1 text-sm border border-alert text-alert rounded hover:bg-alert-light transition-colors disabled:opacity-50"
+							>
+								{leaving ? 'Leaving Chapter…' : 'Leave Chapter'}
+							</button>
+						)}
+						{leaveError && <p className="text-sm text-red-600 mt-3">{leaveError}</p>}
 						{showConfirm && (
 							<ConfirmModal
 								header="Delete Chapter?"
@@ -240,7 +327,49 @@ export function ChapterDetailPage() {
 							/>
 						)}
 					</div>	
-				</div>)}
+				</div>
+				{showLeaveConfirm && (
+					<ConfirmModal
+						header={`Leave ${chapter.name}?`}
+						bodyText="You'll lose access to this chapter right away. The chapter key you already have stays with you, so anything you've already copied stays readable to you."
+						confirmText="Leave"
+						onConfirm={handleLeave}
+						onCancel={() => setShowLeaveConfirm(false)}
+						confirming={leaving}
+					/>
+				)}
+				{pendingAdmin && (
+					<ConfirmModal
+						header={`Make ${pendingAdmin.name} an admin?`}
+						bodyText={
+							<>
+								<span className="block mb-2">Admins can also:</span>
+								<ul className="list-disc pl-5 mb-3 space-y-1">
+									<li>Edit the chapter name and description</li>
+									<li>Make other members admins</li>
+									<li>Remove members from the group</li>
+									<li>Delete meetings</li>
+								</ul>
+								<span className="block">Only the chapter owner can remove admin access.</span>
+							</>
+						}
+						confirmText="Make admin"
+						confirmColor="bg-forest"
+						confirming={memberBusyId === pendingAdmin.id}
+						onConfirm={handleConfirmMakeAdmin}
+						onCancel={() => setPendingAdmin(null)}
+					/>
+				)}
+				{pendingRemoval && (
+					<ConfirmModal
+						header={`Remove ${pendingRemoval.name} from the chapter?`}
+						bodyText="They lose access to this chapter right away. They keep the chapter key they already have, so anything they have already copied stays readable to them."
+						confirmText="Remove"
+						confirming={memberBusyId === pendingRemoval.id}
+						onConfirm={handleConfirmRemove}
+						onCancel={() => setPendingRemoval(null)}
+					/>
+				)}
 				<MemberNameModal
 					isOpen={showEditMemberModal}
 					initialName={editingMemberName}
