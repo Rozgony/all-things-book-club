@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -38,6 +39,27 @@ func IsAdmin(ctx context.Context, pool *pgxpool.Pool, chapterID string, userID s
     `, chapterID, userID).Scan(&isAdmin)
 	if err != nil {
 		return false, fmt.Errorf("IsAdmin: %w", err)
+	}
+	return isAdmin, nil
+}
+
+// LockAdmin checks whether a user is an admin in a chapter and takes a shared
+// row lock on their membership until tx ends. A concurrent demotion or removal
+// of that membership blocks until tx commits or rolls back, so the result stays
+// valid for the rest of the transaction. Use this instead of IsAdmin when the
+// check authorizes a mutation to permissions or membership.
+func LockAdmin(ctx context.Context, tx pgx.Tx, chapterID string, userID string) (bool, error) {
+	var isAdmin bool
+	err := tx.QueryRow(ctx, `
+        SELECT role = 'ADMIN' FROM chapter_members
+        WHERE chapter_id = $1 AND user_id = $2
+        FOR SHARE
+    `, chapterID, userID).Scan(&isAdmin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("LockAdmin: %w", err)
 	}
 	return isAdmin, nil
 }

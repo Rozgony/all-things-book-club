@@ -306,7 +306,7 @@ func (s *MeetingService) Delete(ctx context.Context, meetingID string, userID st
 
 	var m Meeting
 	err := s.db.QueryRow(ctx, `
-		SELECT m.id, m.chapter_id
+		SELECT m.chapter_id
 		FROM meetings m
 		WHERE m.id = $1
 	`, meetingID).
@@ -315,6 +315,8 @@ func (s *MeetingService) Delete(ctx context.Context, meetingID string, userID st
 		return fmt.Errorf("MeetingService.Delete: %w", err)
 	}
 
+	// A just-demoted admin could still delete this meeting in a tiny race window.
+	// Accepted: it's a single recreatable row, so we use IsAdmin rather than LockAdmin.
 	ok, adminErr := db.IsAdmin(ctx, s.db, m.ChapterID, userID)
 	if adminErr != nil {
 		return fmt.Errorf("MeetingService.Delete: %w", adminErr)

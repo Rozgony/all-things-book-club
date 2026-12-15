@@ -79,13 +79,22 @@ func (s *MemberService) Create(ctx context.Context, input MemberInput) (*Chapter
 // MakeAdmin promotes a chapter member to ADMIN. Only an existing admin of
 // the member's chapter can do this.
 func (s *MemberService) MakeAdmin(ctx context.Context, memberID string, requesterID string) (*ChapterMember, error) {
+	// The admin check and the promotion run in one transaction, with the
+	// requester's membership row locked, so a concurrent demotion or removal
+	// can't land between them.
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("MemberService.MakeAdmin: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op once Commit succeeds
+
 	var chapterID string
-	err := s.db.QueryRow(ctx, `SELECT chapter_id FROM chapter_members WHERE id = $1`, memberID).Scan(&chapterID)
+	err = tx.QueryRow(ctx, `SELECT chapter_id FROM chapter_members WHERE id = $1`, memberID).Scan(&chapterID)
 	if err != nil {
 		return nil, fmt.Errorf("MemberService.MakeAdmin: find member: %w", err)
 	}
 
-	ok, err := db.IsAdmin(ctx, s.db, chapterID, requesterID)
+	ok, err := db.LockAdmin(ctx, tx, chapterID, requesterID)
 	if err != nil {
 		return nil, fmt.Errorf("MemberService.MakeAdmin: %w", err)
 	}
@@ -94,7 +103,7 @@ func (s *MemberService) MakeAdmin(ctx context.Context, memberID string, requeste
 	}
 
 	var cm ChapterMember
-	err = s.db.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		UPDATE chapter_members
 		SET role = $1
 		WHERE id = $2
@@ -103,6 +112,10 @@ func (s *MemberService) MakeAdmin(ctx context.Context, memberID string, requeste
 		Scan(&cm.ID, &cm.UserId, &cm.ChapterId, &cm.Role)
 	if err != nil {
 		return nil, fmt.Errorf("MemberService.MakeAdmin: update role: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("MemberService.MakeAdmin: commit: %w", err)
 	}
 	return &cm, nil
 }
@@ -146,13 +159,20 @@ func (s *MemberService) RemoveAdmin(ctx context.Context, memberID string, reques
 // except themselves. Other admins can only remove regular members. The
 // chapter key is not rotated here; see documentation/release-plan.md item 10.
 func (s *MemberService) Remove(ctx context.Context, memberID string, requesterID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("MemberService.Remove: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op once Commit succeeds
+
 	var chapterID, memberUserID, creatorID string
 	var memberRole ChapterMemberRole
-	err := s.db.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT cm.chapter_id, cm.user_id, cm.role, c.creator_id
 		FROM chapter_members cm
 		JOIN chapters c ON c.id = cm.chapter_id
 		WHERE cm.id = $1
+		FOR UPDATE OF cm
 	`, memberID).Scan(&chapterID, &memberUserID, &memberRole, &creatorID)
 	if err != nil {
 		return fmt.Errorf("MemberService.Remove: find member: %w", err)
@@ -162,7 +182,7 @@ func (s *MemberService) Remove(ctx context.Context, memberID string, requesterID
 		return ErrCannotRemoveOwner
 	}
 	if requesterID != creatorID {
-		ok, err := db.IsAdmin(ctx, s.db, chapterID, requesterID)
+		ok, err := db.LockAdmin(ctx, tx, chapterID, requesterID)
 		if err != nil {
 			return fmt.Errorf("MemberService.Remove: %w", err)
 		}
@@ -174,9 +194,13 @@ func (s *MemberService) Remove(ctx context.Context, memberID string, requesterID
 		}
 	}
 
-	_, err = s.db.Exec(ctx, `DELETE FROM chapter_members WHERE id = $1`, memberID)
+	_, err = tx.Exec(ctx, `DELETE FROM chapter_members WHERE id = $1`, memberID)
 	if err != nil {
 		return fmt.Errorf("MemberService.Remove: delete member: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("MemberService.Remove: commit: %w", err)
 	}
 	return nil
 }
