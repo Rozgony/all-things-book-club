@@ -77,8 +77,6 @@ func (h *MeetingHandler) Update(w http.ResponseWriter, r *http.Request) {
 		ScheduledAt      		*string    `json:"scheduledAt,omitempty"` // ISO 8601 string
 		Duration         		*int       `json:"duration,omitempty"`
 		RecurringGroupId 		*string    `json:"recurringGroupId,omitempty"`
-		EncryptedBlob    		[]byte     `json:"encryptedBlob,omitempty"`
-		Nonce            		[]byte     `json:"nonce,omitempty"`
 		LocationEncryptedBlob   []byte     `json:"locationEncryptedBlob,omitempty"`
 		LocationNonce           []byte     `json:"locationNonce,omitempty"`
 	}
@@ -132,13 +130,6 @@ func (h *MeetingHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	if input.RecurringGroupId != nil {
 		if err := h.meetings.UpdateRecurringGroupId(r.Context(), meetingID, input.RecurringGroupId); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	if input.EncryptedBlob != nil {
-		if err := h.meetings.UpdateEncryptedData(r.Context(), meetingID, input.EncryptedBlob, input.Nonce); err != nil {
 			handleError(w, err)
 			return
 		}

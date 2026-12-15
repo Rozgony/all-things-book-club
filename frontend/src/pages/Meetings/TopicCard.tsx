@@ -5,15 +5,24 @@ interface TopicCardProps {
 	chapterThemes: Theme[]
 	onEdit: (topic: Topic) => void
 	onDelete: (topicId: string) => void
+	// Who submitted the topic. Omitted while member names are still loading.
+	submittedBy?: string
+	// Only the topic's owner can remove it.
+	canRemove?: boolean
+	// When provided, shows a "send" action (used for personal topics).
+	onSend?: (topic: Topic) => void
 }
 
-export function TopicCard({ topic, chapterThemes, onEdit, onDelete }: TopicCardProps) {
+export function TopicCard({ topic, chapterThemes, onEdit, onDelete, submittedBy, canRemove = true, onSend }: TopicCardProps) {
 	return (
 		<div className="flex justify-between items-start gap-2">
 			<div className="flex-1 min-w-0">
 				<span className="text-sm text-stone">{
 						topic.url ? (<a className="text-terracotta hover:text-terracotta-dark underline text-sm break-all" href={topic.url}>{topic.title}</a>) : (topic.title)
 				}</span>
+				{submittedBy && (
+					<p className="text-xs text-stone-muted mt-0.5">Submitted by {submittedBy}</p>
+				)}
 				{topic.description && (
 					<p className="text-xs text-stone-muted mt-0.5">
 						{topic.description.length > 120 ? topic.description.substring(0, 120) + '…' : topic.description}
@@ -41,12 +50,23 @@ export function TopicCard({ topic, chapterThemes, onEdit, onDelete }: TopicCardP
 				>
 					✏️
 				</button>
-				<button
-					onClick={() => onDelete(topic.id)}
-					className="text-xs text-stone-muted hover:text-red-500 transition-colors"
-				>
-					remove
-				</button>
+				{onSend && (
+					<button
+						onClick={() => onSend(topic)}
+						className="text-xs text-stone-muted hover:text-stone transition-colors px-1"
+						title="Send to a meeting"
+					>
+						send
+					</button>
+				)}
+				{canRemove && (
+					<button
+						onClick={() => onDelete(topic.id)}
+						className="text-xs text-stone-muted hover:text-red-500 transition-colors"
+					>
+						remove
+					</button>
+				)}
 			</div>
 		</div>
 	)

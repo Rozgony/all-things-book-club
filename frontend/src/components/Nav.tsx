@@ -17,7 +17,7 @@ export function Nav(params: NavParams) {
 	const navigate = useNavigate()
 	return (
 	  	<nav className="bg-forest px-6 py-4 flex justify-between items-center">
-	    	<h1 className="font-heading text-white text-lg tracking-wide"><a href='/'>All Things Book Club</a></h1>
+		<h1 className="font-heading text-white text-lg tracking-wide"><a href={isAuthenticated ? '/profile' : '/'}>All Things Book Club</a></h1>
 	    	<div className="flex items-center gap-5">
 				{ (!showChapters || !isAuthenticated) || <button onClick={() => navigate('/chapters')} className="text-sm text-white/75 hover:text-white transition-colors">All Chapters</button> }
 	      		{ (!showProfile || !isAuthenticated) || <button onClick={() => navigate('/profile')} className="text-sm text-white/75 hover:text-white transition-colors">{username || 'Profile'}</button> }

@@ -7,9 +7,6 @@ interface MeetingLocationContent {
 	videoCallLink?: string
 	physicalAddress?: string
 }
-interface MeetingContent {
-	discussionNotes?: string
-}
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080/api'
 
@@ -26,15 +23,10 @@ export async function getMeetingsByChapterId(chapterId: string): Promise<Meeting
 	if (!chapterKey) return meetings
 
 	return Promise.all(meetings.map(async (meeting) => {
-		const [content, locationContent] = await Promise.all([
-			(meeting.encryptedBlob && meeting.nonce)
-				? decrypt<MeetingContent>(meeting.encryptedBlob, meeting.nonce, chapterKey)
-				: Promise.resolve({}),
-			(meeting.locationEncryptedBlob && meeting.locationNonce)
-				? decrypt<MeetingLocationContent>(meeting.locationEncryptedBlob, meeting.locationNonce, chapterKey)
-				: Promise.resolve({}),
-		]) as [content: MeetingContent, locationContent: MeetingLocationContent]
-		return { ...meeting, videoCallLink: locationContent.videoCallLink ?? null, physicalAddress: locationContent.physicalAddress ?? null, discussionNotes: content.discussionNotes ?? null }
+		const locationContent: MeetingLocationContent = (meeting.locationEncryptedBlob && meeting.locationNonce)
+			? await decrypt<MeetingLocationContent>(meeting.locationEncryptedBlob, meeting.locationNonce, chapterKey)
+			: {}
+		return { ...meeting, videoCallLink: locationContent.videoCallLink ?? null, physicalAddress: locationContent.physicalAddress ?? null }
 	}))
 }
 
@@ -49,18 +41,10 @@ export async function getMeetingById(id: string): Promise<Meeting> {
 
 	const chapterKey = await getAndSetChapterKey(meeting.chapterId, encryptedChapterKey, keyNonce)
 
-	if (chapterKey && ((meeting.encryptedBlob && meeting.nonce) || (meeting.locationEncryptedBlob && meeting.locationNonce))) {
-		const [content, locationContent] = await Promise.all([
-			(meeting.encryptedBlob && meeting.nonce)
-				? decrypt<MeetingContent>(meeting.encryptedBlob, meeting.nonce, chapterKey)
-				: Promise.resolve({}),
-			(meeting.locationEncryptedBlob && meeting.locationNonce)
-				? decrypt<MeetingLocationContent>(meeting.locationEncryptedBlob, meeting.locationNonce, chapterKey)
-				: Promise.resolve({}),
-		]) as [content: MeetingContent, locationContent: MeetingLocationContent]
+	if (chapterKey && meeting.locationEncryptedBlob && meeting.locationNonce) {
+		const locationContent = await decrypt<MeetingLocationContent>(meeting.locationEncryptedBlob, meeting.locationNonce, chapterKey)
 		meeting.videoCallLink = locationContent.videoCallLink || ''
 		meeting.physicalAddress = locationContent.physicalAddress || ''
-		meeting.discussionNotes = content.discussionNotes || ''
 	}
 
 	if (chapterKey && meeting.chapter?.encryptedBlob && meeting.chapter?.nonce) {
@@ -74,8 +58,8 @@ export async function getMeetingById(id: string): Promise<Meeting> {
 	meeting.topics = await Promise.all(
 		meeting.topics.map(async (topic: Topic) => {
 			if (!topic.encryptedBlob || !topic.nonce) return topic
-			const decrypted = await decrypt<{ title: string; description?: string; createdAt: string }>(topic.encryptedBlob, topic.nonce, chapterKey!)
-			return { ...topic, title: decrypted.title, description: decrypted.description ?? null, createdAt: decrypted.createdAt, encryptedBlob: null, nonce: null }
+			const decrypted = await decrypt<{ title: string; description?: string; url?: string; createdAt: string }>(topic.encryptedBlob, topic.nonce, chapterKey!)
+			return { ...topic, title: decrypted.title, description: decrypted.description ?? null, url: decrypted.url || undefined, createdAt: decrypted.createdAt, encryptedBlob: null, nonce: null }
 		})
 	)
 	return meeting
@@ -115,9 +99,7 @@ export async function createMeeting(
 			Date(scheduledAt).toISOString(), 
 			duration, 
 			locationEncryptedBlob, 
-			locationNonce, 
-			encryptedBlob: undefined,
-    		nonce: undefined
+			locationNonce
 		})
 	})
 	if (!response.ok) throw new Error(`Failed to create meeting: ${response.statusText}`)
@@ -216,7 +198,7 @@ export async function updateMeeting(
 ): Promise<Meeting> {
 	const headers = await getAuthHeaders()
 
-	const data: Partial<Meeting> & { encryptedBlob?: string; nonce?: string; locationEncryptedBlob?: string; locationNonce?: string } = {}
+	const data: Partial<Meeting> & { locationEncryptedBlob?: string; locationNonce?: string } = {}
 
 	if (updates.scheduledAt) {
 		data.scheduledAt = updates.scheduledAt
@@ -232,7 +214,7 @@ export async function updateMeeting(
 	}
 
 	// Handle location fields (videoCallLink, physicalAddress) — these share their own
-	// blob, independent of discussionNotes. Callers must pass the full current set of
+	// blob. Callers must pass the full current set of
 	// these fields — whichever aren't being changed should still be included to avoid
 	// overwriting them.
 	if (updates.videoCallLink !== undefined || updates.physicalAddress !== undefined) {
@@ -248,21 +230,6 @@ export async function updateMeeting(
 		const encrypted = await encrypt(locationContent, chapterKey)
 		data.locationEncryptedBlob = encrypted.encryptedBlob
 		data.locationNonce = encrypted.nonce
-	}
-
-	// Handle discussionNotes — its own independent blob, never carried forward on
-	// recurring meetings.
-	if (updates.discussionNotes !== undefined) {
-		if (!updates.chapterId) throw new Error('chapterId required when updating discussionNotes')
-
-		const chapterKey = getChapterKey(updates.chapterId)
-		if (!chapterKey) throw new Error('Chapter key not available for encryption')
-
-		const content: MeetingContent = { discussionNotes: updates.discussionNotes || undefined }
-
-		const encrypted = await encrypt(content, chapterKey)
-		data.encryptedBlob = encrypted.encryptedBlob
-		data.nonce = encrypted.nonce
 	}
 
 	const response = await fetch(`${API_BASE}/meetings/${id}`, {

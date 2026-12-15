@@ -39,6 +39,7 @@ _What we are protecting against (honest-but-curious server, legal compulsion, da
 |---|---|---|
 | `users.key_derivation_salt` | Plaintext | N/A — not a secret, just an Argon2id input |
 | `users.encrypted_blob` / `nonce` (profile: name, avatar) | Encrypted | The user only (`userKey`, from their password) |
+| `users.themes_encrypted_blob` / `themes_nonce` (personal topic themes) | Encrypted | The user only (`userKey`) |
 | `chapters.is_public` | Plaintext | N/A — server needs this for discoverability |
 | `chapters.encrypted_blob` / `nonce` (name, description, createdAt) | Encrypted | Every member of that chapter (`chapterKey`) |
 | `chapter_members.role` | Plaintext | N/A — server needs this for admin access checks |
@@ -48,10 +49,12 @@ _What we are protecting against (honest-but-curious server, legal compulsion, da
 | `chapter_invitations.encrypted_chapter_key` / `key_nonce` | Encrypted | Whoever holds the invite secret (never stored server-side — travels only in the invite URL's `#hash` fragment) |
 | `chapter_invitations.inviter_name` | Plaintext | N/A — shown to the invitee before they accept |
 | `meetings.scheduled_at` / `duration` / `status` | Plaintext | N/A — server needs these for scheduling and real-time status sync |
-| `meetings.encrypted_blob` / `nonce` (discussion notes) | Encrypted | Every member of that chapter (`chapterKey`) |
 | `meetings.location_encrypted_blob` / `location_nonce` (video link, address) | Encrypted | Every member of that chapter (`chapterKey`) |
 | `topics.status` | Plaintext | N/A — server tracks spin-wheel state in real time |
-| `topics.encrypted_blob` / `nonce` (title, description, url, createdAt) | Encrypted | Every member of that chapter (`chapterKey`) |
+| `topics.type` | Plaintext | N/A — server needs it to apply per-type permissions and to keep personal topics off the wheel |
+| `topics.owner_id` | Plaintext | N/A — server needs it for permission checks (only a topic's owner can delete it). Reveals which member submitted a topic, but never its content |
+| `topics.encrypted_blob` / `nonce` (title, description, url, createdAt) — meeting topics (`WHEEL`, `DISCUSSION`) | Encrypted | Every member of that chapter (`chapterKey`) |
+| `topics.encrypted_blob` / `nonce` (title, description, url, createdAt, theme ids) — `PERSONAL` topics | Encrypted | The owner only (`userKey`). A personal topic belongs to no chapter, so no other member can read it |
 | `themes.encrypted_blob` / `nonce` (name, createdAt) | Encrypted | Every member of that chapter (`chapterKey`) |
 
 Note: there is no `public_key` column anywhere in the schema — the earlier X25519-based design (Section 4's design note) has been fully removed.

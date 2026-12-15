@@ -60,3 +60,39 @@ export async function updateMemberName(
 
 	return res.json()
 }
+
+// Promotes a chapter member to admin. The server rejects this unless the
+// caller is already an admin of the member's chapter.
+export async function makeMemberAdmin(memberId: string): Promise<void> {
+	const headers = await getAuthHeaders()
+
+	const res = await fetch(`${API_BASE}/members/${memberId}/make-admin`, {
+		method: 'POST',
+		headers,
+	})
+	if (!res.ok) throw new Error('Failed to make member admin')
+}
+
+// Demotes an admin to member. Only the chapter owner can call this, and the
+// server refuses to demote the owner.
+export async function removeMemberAdmin(memberId: string): Promise<void> {
+	const headers = await getAuthHeaders()
+
+	const res = await fetch(`${API_BASE}/members/${memberId}/remove-admin`, {
+		method: 'POST',
+		headers,
+	})
+	if (!res.ok) throw new Error('Failed to remove member admin')
+}
+
+// Removes a member from the chapter. Admins can remove regular members; only
+// the owner can remove admins. The server refuses to remove the owner.
+export async function removeMemberFromChapter(memberId: string): Promise<void> {
+	const headers = await getAuthHeaders()
+
+	const res = await fetch(`${API_BASE}/members/${memberId}`, {
+		method: 'DELETE',
+		headers,
+	})
+	if (!res.ok) throw new Error('Failed to remove member')
+}

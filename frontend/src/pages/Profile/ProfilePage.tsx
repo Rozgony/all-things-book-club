@@ -6,6 +6,7 @@ import { getMyProfile, updateMyProfile } from '../../api/users'
 import { getChapters } from '../../api/chapters'
 import { type UserProfile, type Chapter } from '../../api/types'
 import { CreateChapterForm } from './CreateChapterForm'
+import { MyTopics } from './MyTopics'
 import { LoadingSpinner } from '../../components/LoadingSpinner'
 import { useAuthStore } from '../../store/authStore'
 import { supabase } from '../../lib/supabase'
@@ -176,6 +177,7 @@ export function ProfilePage() {
 	        </ul>
 	      )}
 	    </div>
+	    <MyTopics chapters={chapters} chaptersLoading={loadingChapters} />
 	  </div>
 	)
 }

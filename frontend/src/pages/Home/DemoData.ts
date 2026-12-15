@@ -25,7 +25,8 @@ export const demoTopics: Topic[] = [
 	{
 		id: 'demo-1',
 		chapterId: DEMO_MEETING.chapterId,
-		createdById: null,
+		type: 'WHEEL',
+		ownerId: null,
 		status: 'PENDING',
 		createdAt: new Date().toISOString(),
 		title: 'You Can See Everything',
@@ -34,7 +35,8 @@ export const demoTopics: Topic[] = [
 	{
 		id: 'demo-2',
 		chapterId: DEMO_MEETING.chapterId,
-		createdById: null,
+		type: 'WHEEL',
+		ownerId: null,
 		status: 'PENDING',
 		createdAt: new Date().toISOString(),
 		title: "The Dawn of Everything",
@@ -43,7 +45,8 @@ export const demoTopics: Topic[] = [
 	{
 		id: 'demo-3',
 		chapterId: DEMO_MEETING.chapterId,
-		createdById: null,
+		type: 'WHEEL',
+		ownerId: null,
 		status: 'PENDING',
 		createdAt: new Date().toISOString(),
 		title: 'Claude Memes',
@@ -52,7 +55,8 @@ export const demoTopics: Topic[] = [
 	{
 		id: 'demo-4',
 		chapterId: DEMO_MEETING.chapterId,
-		createdById: null,
+		type: 'WHEEL',
+		ownerId: null,
 		status: 'PENDING',
 		createdAt: new Date().toISOString(),
 		title: 'Nations Apart',
@@ -61,7 +65,8 @@ export const demoTopics: Topic[] = [
 	{
 		id: 'demo-5',
 		chapterId: DEMO_MEETING.chapterId,
-		createdById: null,
+		type: 'WHEEL',
+		ownerId: null,
 		status: 'PENDING',
 		createdAt: new Date().toISOString(),
 		title: 'Great British Bake Off',
@@ -70,7 +75,8 @@ export const demoTopics: Topic[] = [
 	{
 		id: 'demo-6',
 		chapterId: DEMO_MEETING.chapterId,
-		createdById: null,
+		type: 'WHEEL',
+		ownerId: null,
 		status: 'PENDING',
 		createdAt: new Date().toISOString(),
 		title: 'Join or Die',

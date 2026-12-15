@@ -2,11 +2,16 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/all-things-book-club/internal/crypto"
+	"github.com/all-things-book-club/internal/db"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+var ErrCannotDemoteOwner = errors.New("the chapter owner cannot be demoted")
+var ErrCannotRemoveOwner = errors.New("the chapter owner cannot be removed")
 
 type MemberService struct {
 	db *pgxpool.Pool
@@ -69,6 +74,135 @@ func (s *MemberService) Create(ctx context.Context, input MemberInput) (*Chapter
 	}
 
 	return &cm, nil
+}
+
+// MakeAdmin promotes a chapter member to ADMIN. Only an existing admin of
+// the member's chapter can do this.
+func (s *MemberService) MakeAdmin(ctx context.Context, memberID string, requesterID string) (*ChapterMember, error) {
+	// The admin check and the promotion run in one transaction, with the
+	// requester's membership row locked, so a concurrent demotion or removal
+	// can't land between them.
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("MemberService.MakeAdmin: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op once Commit succeeds
+
+	var chapterID string
+	err = tx.QueryRow(ctx, `SELECT chapter_id FROM chapter_members WHERE id = $1`, memberID).Scan(&chapterID)
+	if err != nil {
+		return nil, fmt.Errorf("MemberService.MakeAdmin: find member: %w", err)
+	}
+
+	ok, err := db.LockAdmin(ctx, tx, chapterID, requesterID)
+	if err != nil {
+		return nil, fmt.Errorf("MemberService.MakeAdmin: %w", err)
+	}
+	if !ok {
+		return nil, db.ErrNotMember
+	}
+
+	var cm ChapterMember
+	err = tx.QueryRow(ctx, `
+		UPDATE chapter_members
+		SET role = $1
+		WHERE id = $2
+		RETURNING id, user_id, chapter_id, role
+	`, RoleAdmin, memberID).
+		Scan(&cm.ID, &cm.UserId, &cm.ChapterId, &cm.Role)
+	if err != nil {
+		return nil, fmt.Errorf("MemberService.MakeAdmin: update role: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("MemberService.MakeAdmin: commit: %w", err)
+	}
+	return &cm, nil
+}
+
+// RemoveAdmin demotes a chapter member to MEMBER. Only the chapter owner (the
+// creator) can do this, and the owner's own admin role is never removed.
+func (s *MemberService) RemoveAdmin(ctx context.Context, memberID string, requesterID string) (*ChapterMember, error) {
+	var memberUserID, creatorID string
+	err := s.db.QueryRow(ctx, `
+		SELECT cm.user_id, c.creator_id
+		FROM chapter_members cm
+		JOIN chapters c ON c.id = cm.chapter_id
+		WHERE cm.id = $1
+	`, memberID).Scan(&memberUserID, &creatorID)
+	if err != nil {
+		return nil, fmt.Errorf("MemberService.RemoveAdmin: find member: %w", err)
+	}
+
+	if requesterID != creatorID {
+		return nil, db.ErrNotOwner
+	}
+	if memberUserID == creatorID {
+		return nil, ErrCannotDemoteOwner
+	}
+
+	var cm ChapterMember
+	err = s.db.QueryRow(ctx, `
+		UPDATE chapter_members
+		SET role = $1
+		WHERE id = $2
+		RETURNING id, user_id, chapter_id, role
+	`, RoleMember, memberID).
+		Scan(&cm.ID, &cm.UserId, &cm.ChapterId, &cm.Role)
+	if err != nil {
+		return nil, fmt.Errorf("MemberService.RemoveAdmin: update role: %w", err)
+	}
+	return &cm, nil
+}
+
+// Remove deletes a member's chapter membership. The owner can remove anyone
+// except themselves. Other admins can only remove regular members. The
+// chapter key is not rotated here; see documentation/release-plan.md item 10.
+func (s *MemberService) Remove(ctx context.Context, memberID string, requesterID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("MemberService.Remove: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op once Commit succeeds
+
+	var chapterID, memberUserID, creatorID string
+	var memberRole ChapterMemberRole
+	err = tx.QueryRow(ctx, `
+		SELECT cm.chapter_id, cm.user_id, cm.role, c.creator_id
+		FROM chapter_members cm
+		JOIN chapters c ON c.id = cm.chapter_id
+		WHERE cm.id = $1
+		FOR UPDATE OF cm
+	`, memberID).Scan(&chapterID, &memberUserID, &memberRole, &creatorID)
+	if err != nil {
+		return fmt.Errorf("MemberService.Remove: find member: %w", err)
+	}
+
+	if memberUserID == creatorID {
+		return ErrCannotRemoveOwner
+	}
+	if requesterID != creatorID {
+		ok, err := db.LockAdmin(ctx, tx, chapterID, requesterID)
+		if err != nil {
+			return fmt.Errorf("MemberService.Remove: %w", err)
+		}
+		if !ok {
+			return db.ErrNotMember
+		}
+		if memberRole == RoleAdmin {
+			return db.ErrNotOwner
+		}
+	}
+
+	_, err = tx.Exec(ctx, `DELETE FROM chapter_members WHERE id = $1`, memberID)
+	if err != nil {
+		return fmt.Errorf("MemberService.Remove: delete member: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("MemberService.Remove: commit: %w", err)
+	}
+	return nil
 }
 
 // UpdateEncryptedBlob updates the member's encrypted name blob.

@@ -78,14 +78,19 @@ func (s *ThemeService) ListByChapter(ctx context.Context, chapterID string, user
 // If EncryptedBlob+Nonce are set, creates the theme in the chapter first, then links it — all in one transaction.
 // Returns the ID of the theme that was linked (existing or newly created).
 func (s *ThemeService) LinkToTopic(ctx context.Context, input LinkThemeInput, topicID string, userID string) (string, error) {
-	// Get the topic's chapter to verify membership
-	var chapterID string
+	// Get the topic's chapter to verify membership. Personal topics have no
+	// chapter, so they can't carry chapter themes.
+	var topicChapterID *string
 	err := s.db.QueryRow(ctx, `
 		SELECT chapter_id FROM topics WHERE id = $1
-	`, topicID).Scan(&chapterID)
+	`, topicID).Scan(&topicChapterID)
 	if err != nil {
 		return "", fmt.Errorf("ThemeService.LinkToTopic: fetch topic: %w", err)
 	}
+	if topicChapterID == nil {
+		return "", ErrInvalidTopic
+	}
+	chapterID := *topicChapterID
 
 	ok, err := db.IsMember(ctx, s.db, chapterID, userID)
 	if err != nil {
@@ -161,13 +166,17 @@ func (s *ThemeService) LinkToTopic(ctx context.Context, input LinkThemeInput, to
 // RemoveFromTopic unlinks a theme from a topic. Does not delete the theme itself.
 func (s *ThemeService) RemoveFromTopic(ctx context.Context, topicID string, themeID string, userID string) error {
 	// Get the topic's chapter to verify membership
-	var chapterID string
+	var topicChapterID *string
 	err := s.db.QueryRow(ctx, `
 		SELECT chapter_id FROM topics WHERE id = $1
-	`, topicID).Scan(&chapterID)
+	`, topicID).Scan(&topicChapterID)
 	if err != nil {
 		return fmt.Errorf("ThemeService.RemoveFromTopic: fetch topic: %w", err)
 	}
+	if topicChapterID == nil {
+		return ErrInvalidTopic
+	}
+	chapterID := *topicChapterID
 
 	ok, err := db.IsMember(ctx, s.db, chapterID, userID)
 	if err != nil {

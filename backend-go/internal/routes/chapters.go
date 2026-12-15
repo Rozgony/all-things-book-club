@@ -98,6 +98,18 @@ func (h *ChapterHandler) Update(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(chapter)
 }
 
+func (h *ChapterHandler) Leave(w http.ResponseWriter, r *http.Request) {
+	chapterID := chi.URLParam(r, "id")
+	userID := middleware.UserIDFromContext(r.Context())
+
+	if err := h.chapters.Leave(r.Context(), chapterID, userID); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *ChapterHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	chapterID := chi.URLParam(r, "id")
 	userID := middleware.UserIDFromContext(r.Context())

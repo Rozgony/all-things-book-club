@@ -30,8 +30,6 @@ func (s *MeetingService) GetDB() *pgxpool.Pool {
 // MeetingInput is the data the client sends when creating a member.
 // The server stores name plaintext, and the encrypted blob opaquely.
 type MeetingInput struct {
-	EncryptedBlob         []byte    `json:"encryptedBlob"`
-	Nonce                 []byte    `json:"nonce"`
 	LocationEncryptedBlob []byte    `json:"locationEncryptedBlob"`
 	LocationNonce         []byte    `json:"locationNonce"`
 	ChapterID             string    `json:"chapterId"`
@@ -47,8 +45,6 @@ type Meeting struct {
 	Duration              int              `json:"duration"`
 	RecurringGroupId      *string          `json:"recurringGroupId"`
 	Status                string           `json:"status"`
-	EncryptedBlob         []byte           `json:"encryptedBlob"`
-	Nonce                 []byte           `json:"nonce"`
 	LocationEncryptedBlob []byte           `json:"locationEncryptedBlob"`
 	LocationNonce         []byte           `json:"locationNonce"`
 	Chapter               *Chapter         `json:"chapter"`
@@ -73,12 +69,12 @@ func (s *MeetingService) Create(ctx context.Context, input MeetingInput, userID 
 
 	var m Meeting
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO meetings (id, chapter_id, duration, scheduled_at, recurring_group_id, 
-			status, encrypted_blob, nonce, location_encrypted_blob, location_nonce)
-		VALUES ($1, $2, $3, $4, $5, 'SCHEDULED', $6, $7, $8, $9)
+		INSERT INTO meetings (id, chapter_id, duration, scheduled_at, recurring_group_id,
+			status, location_encrypted_blob, location_nonce)
+		VALUES ($1, $2, $3, $4, $5, 'SCHEDULED', $6, $7)
 		RETURNING id, chapter_id, duration, scheduled_at, status
 	`, meetingID, input.ChapterID, input.Duration, input.ScheduledAt, input.RecurringGroupId,
-		input.EncryptedBlob, input.Nonce, input.LocationEncryptedBlob, input.LocationNonce).
+		input.LocationEncryptedBlob, input.LocationNonce).
 		Scan(&m.ID, &m.ChapterID, &m.Duration, &m.ScheduledAt, &m.Status)
 	if err != nil {
 		return nil, fmt.Errorf("MeetingService.Create: insert meeting: %w", err)
@@ -93,8 +89,8 @@ func (s *MeetingService) GetByID(ctx context.Context, meetingID string, userID s
 	var cm ChapterMember
 	var ch Chapter
 	err := s.db.QueryRow(ctx, `
-		SELECT m.id, m.chapter_id, m.duration, m.scheduled_at, m.recurring_group_id, m.status, 
-			m.nonce, m.encrypted_blob, m.location_nonce, m.location_encrypted_blob,
+		SELECT m.id, m.chapter_id, m.duration, m.scheduled_at, m.recurring_group_id, m.status,
+			m.location_nonce, m.location_encrypted_blob,
 			cm.id, cm.encrypted_chapter_key, cm.key_nonce,
 			c.id, c.creator_id, c.is_public, c.encrypted_blob, c.nonce
 		FROM meetings m
@@ -103,7 +99,7 @@ func (s *MeetingService) GetByID(ctx context.Context, meetingID string, userID s
 		WHERE m.id = $1
 	`, meetingID, userID).
 		Scan(&m.ID, &m.ChapterID, &m.Duration, &m.ScheduledAt, &m.RecurringGroupId,
-			&m.Status, &m.Nonce, &m.EncryptedBlob, &m.LocationNonce, &m.LocationEncryptedBlob,
+			&m.Status, &m.LocationNonce, &m.LocationEncryptedBlob,
 			&cm.ID, &cm.EncryptedChapterKey, &cm.KeyNonce,
 			&ch.ID, &ch.CreatorID, &ch.IsPublic, &ch.EncryptedBlob, &ch.Nonce)
 	if err != nil {
@@ -115,7 +111,7 @@ func (s *MeetingService) GetByID(ctx context.Context, meetingID string, userID s
 
 	// Fetch topics for this meeting
 	topicRows, err := s.db.Query(ctx, `
-		SELECT id, chapter_id, meeting_id, status, encrypted_blob, nonce
+		SELECT `+topicColumns+`
 		FROM topics
 		WHERE meeting_id = $1
 	`, meetingID)
@@ -126,7 +122,7 @@ func (s *MeetingService) GetByID(ctx context.Context, meetingID string, userID s
 
 	for topicRows.Next() {
 		var t Topic
-		if err := topicRows.Scan(&t.ID, &t.ChapterID, &t.MeetingID, &t.Status, &t.EncryptedBlob, &t.Nonce); err != nil {
+		if err := scanTopic(topicRows, &t); err != nil {
 			return nil, fmt.Errorf("MeetingService.GetByID: scan topic: %w", err)
 		}
 		m.Topics = append(m.Topics, &t)
@@ -176,8 +172,8 @@ func (s *MeetingService) GetByChapterID(ctx context.Context, chapterID string, u
 	}
 
 	rows, err := s.db.Query(ctx, `
-		SELECT m.id, m.chapter_id, m.scheduled_at, m.duration, m.recurring_group_id, m.status, 
-			m.nonce, m.encrypted_blob, m.location_nonce, m.location_encrypted_blob,
+		SELECT m.id, m.chapter_id, m.scheduled_at, m.duration, m.recurring_group_id, m.status,
+			m.location_nonce, m.location_encrypted_blob,
 			c.id, c.creator_id, c.is_public, c.encrypted_blob, c.nonce
 		FROM meetings m
 		JOIN chapters c ON c.id = m.chapter_id
@@ -193,7 +189,7 @@ func (s *MeetingService) GetByChapterID(ctx context.Context, chapterID string, u
 		var m Meeting
 		var ch Chapter
 		if err := rows.Scan(&m.ID, &m.ChapterID, &m.ScheduledAt, &m.Duration, &m.RecurringGroupId, &m.Status,
-			&m.Nonce, &m.EncryptedBlob, &m.LocationNonce, &m.LocationEncryptedBlob,
+			&m.LocationNonce, &m.LocationEncryptedBlob,
 			&ch.ID, &ch.CreatorID, &ch.IsPublic, &ch.EncryptedBlob, &ch.Nonce); err != nil {
 			return nil, fmt.Errorf("MeetingService.GetByChapterID: scan: %w", err)
 		}
@@ -294,18 +290,6 @@ func (s *MeetingService) UpdateRecurringGroupId(ctx context.Context, meetingID s
 	return nil
 }
 
-func (s *MeetingService) UpdateEncryptedData(ctx context.Context, meetingID string, encryptedBlob []byte, nonce []byte) error {
-	_, err := s.db.Exec(ctx, `
-		UPDATE meetings
-		SET encrypted_blob = $1, nonce = $2
-		WHERE id = $3
-	`, encryptedBlob, nonce, meetingID)
-	if err != nil {
-		return fmt.Errorf("MeetingService.UpdateEncryptedData: %w", err)
-	}
-	return nil
-}
-
 func (s *MeetingService) UpdateEncryptedLocationData(ctx context.Context, meetingID string, locationEncryptedBlob []byte, locationNonce []byte) error {
 	_, err := s.db.Exec(ctx, `
 		UPDATE meetings
@@ -322,7 +306,7 @@ func (s *MeetingService) Delete(ctx context.Context, meetingID string, userID st
 
 	var m Meeting
 	err := s.db.QueryRow(ctx, `
-		SELECT m.id, m.chapter_id
+		SELECT m.chapter_id
 		FROM meetings m
 		WHERE m.id = $1
 	`, meetingID).
@@ -331,6 +315,8 @@ func (s *MeetingService) Delete(ctx context.Context, meetingID string, userID st
 		return fmt.Errorf("MeetingService.Delete: %w", err)
 	}
 
+	// A just-demoted admin could still delete this meeting in a tiny race window.
+	// Accepted: it's a single recreatable row, so we use IsAdmin rather than LockAdmin.
 	ok, adminErr := db.IsAdmin(ctx, s.db, m.ChapterID, userID)
 	if adminErr != nil {
 		return fmt.Errorf("MeetingService.Delete: %w", adminErr)

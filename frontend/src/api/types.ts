@@ -71,8 +71,6 @@ export interface Meeting {
 	duration: number
 	status: MeetingStatus
 	recurringGroupId: string | null
-	encryptedBlob?: string | null
-	nonce?: string | null
 	locationEncryptedBlob?: string | null
 	locationNonce?: string | null
 	chapter?: Chapter
@@ -80,7 +78,6 @@ export interface Meeting {
 	// Decrypted fields — populated client-side after decryption
 	videoCallLink?: string | null
 	physicalAddress?: string | null
-	discussionNotes?: string | null
 }
 
 export const meetingStatusReadable = {
@@ -112,17 +109,32 @@ export interface Theme {
 	createdAt: string
 }
 
+// PERSONAL: a user's own idea, in no chapter or meeting, encrypted with their userKey.
+// WHEEL: submitted to a meeting and shown on its spin wheel.
+// DISCUSSION: added during a meeting; never on the wheel.
+export type TopicType = 'PERSONAL' | 'WHEEL' | 'DISCUSSION'
+
 export interface Topic {
 	id: string
-	chapterId: string
+	type: TopicType
+	chapterId: string | null
+	// The user who created the topic. Null only for topics that predate owners being recorded.
+	ownerId: string | null
 	url?: string
-	createdById: string | null
 	status: TopicStatus
 	encryptedBlob?: string
 	nonce?: string
+	// Chapter theme ids for WHEEL topics. For PERSONAL topics these are ids into the
+	// user's personal theme list instead (a personal topic has no chapter).
 	themeIds?: string[] | null
 	// Decrypted fields — populated client-side after decryption
 	title: string
 	description: string | null
 	createdAt: string
+}
+
+// An entry in the user's personal theme list, encrypted with their userKey.
+export interface PersonalTheme {
+	id: string
+	name: string
 }

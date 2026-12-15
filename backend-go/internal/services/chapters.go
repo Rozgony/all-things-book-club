@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/all-things-book-club/internal/crypto"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/all-things-book-club/internal/db"
 )
+
+var ErrOwnerCannotLeave = errors.New("the chapter owner cannot leave the chapter")
 
 // ChapterInput is the data the client sends when creating a chapter.
 // The server stores name plaintext, and the encrypted blob opaquely.
@@ -214,6 +217,33 @@ func (s *ChapterService) Update(ctx context.Context, input ChapterInput, chapter
 		return nil, fmt.Errorf("ChapterService.Update: %w", err)
 	}
 	return &ch, nil
+}
+
+// Leave removes the requesting user's own membership. The owner can't leave;
+// they can only delete the chapter.
+func (s *ChapterService) Leave(ctx context.Context, chapterID string, userID string) error {
+	var creatorID string
+	err := s.db.QueryRow(ctx, `SELECT creator_id FROM chapters WHERE id = $1`, chapterID).Scan(&creatorID)
+	if err != nil {
+		return fmt.Errorf("ChapterService.Leave: find chapter: %w", err)
+	}
+	if creatorID == userID {
+		return ErrOwnerCannotLeave
+	}
+
+	ok, err := db.IsMember(ctx, s.db, chapterID, userID)
+	if err != nil {
+		return fmt.Errorf("ChapterService.Leave: %w", err)
+	}
+	if !ok {
+		return db.ErrNotMember
+	}
+
+	_, err = s.db.Exec(ctx, `DELETE FROM chapter_members WHERE chapter_id = $1 AND user_id = $2`, chapterID, userID)
+	if err != nil {
+		return fmt.Errorf("ChapterService.Leave: delete membership: %w", err)
+	}
+	return nil
 }
 
 func (s *ChapterService) Delete(ctx context.Context, chapterID string, userID string) error {
